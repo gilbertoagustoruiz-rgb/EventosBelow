@@ -23,6 +23,7 @@ const ERRORS: Record<string, string> = {
   ALREADY_CHECKED_IN: "Ese acompañante ya ingresó al evento; no se puede quitar.",
   EVENT_CLOSED: "Las confirmaciones de este evento están cerradas.",
   DATE_PAST: "La fecha de tu evento ya pasó.",
+  DATE_CLOSED: "Las inscripciones de tu fecha ya cerraron; no se pueden hacer cambios.",
   CANCELLED: "Esta confirmación fue cancelada.",
   NOT_FOUND: "No encontramos tu confirmación.",
 };

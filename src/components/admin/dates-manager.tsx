@@ -1,13 +1,13 @@
 "use client";
 
 import { useActionState, useEffect, useRef, useState } from "react";
-import { Pencil, Plus, Trash2, X } from "lucide-react";
-import { addEventDate, deleteEventDate, updateEventDate, type FormState } from "@/app/admin/actions";
+import { AlarmClock, Pencil, Plus, Trash2, X } from "lucide-react";
+import { addEventDate, deleteEventDate, scheduleDateClose, updateEventDate, type FormState } from "@/app/admin/actions";
 import { formatDay, formatTime } from "@/lib/format";
 import type { EventDate } from "@/lib/types";
 import { ConfirmButton, FieldError, FormMessage, SubmitButton } from "./ui";
 
-export function DatesManager({ eventId, dates }: { eventId: string; dates: EventDate[] }) {
+export function DatesManager({ eventId, dates, timezone }: { eventId: string; dates: EventDate[]; timezone: string }) {
   const [state, action] = useActionState<FormState, FormData>(addEventDate, {});
   const formRef = useRef<HTMLFormElement>(null);
   const e = state.fieldErrors ?? {};
@@ -32,7 +32,7 @@ export function DatesManager({ eventId, dates }: { eventId: string; dates: Event
           </thead>
           <tbody className="divide-y divide-slate-100">
             {dates.map((d) => (
-              <DateRow key={d.id} eventId={eventId} date={d} />
+              <DateRow key={d.id} eventId={eventId} date={d} timezone={timezone} />
             ))}
             {dates.length === 0 && (
               <tr>
@@ -85,7 +85,8 @@ export function DatesManager({ eventId, dates }: { eventId: string; dates: Event
 }
 
 /** Fila de una fecha: vista normal y modo edición con todos sus datos. */
-function DateRow({ eventId, date: d }: { eventId: string; date: EventDate }) {
+function DateRow({ eventId, date: d, timezone }: { eventId: string; date: EventDate; timezone: string }) {
+  const [closing, setClosing] = useState(false);
   const [editing, setEditing] = useState(false);
   const [state, action] = useActionState<FormState, FormData>(updateEventDate, {});
   const e = state.fieldErrors ?? {};
@@ -150,6 +151,8 @@ function DateRow({ eventId, date: d }: { eventId: string; date: EventDate }) {
       <td className="py-3 pr-4">
         <p className="font-medium">{formatDay(d.event_day, { year: undefined })}</p>
         {d.label && <p className="text-slate-500">{d.label}</p>}
+        <CloseStatus closesAt={d.registration_closes_at} timezone={timezone} />
+        {closing && <CloseForm eventId={eventId} date={d} timezone={timezone} onDone={() => setClosing(false)} />}
       </td>
       <td className="py-3 pr-4 tabular-nums">{formatTime(d.starts_at)} – {formatTime(d.ends_at)}</td>
       <td className="py-3 pr-4">
@@ -167,6 +170,9 @@ function DateRow({ eventId, date: d }: { eventId: string; date: EventDate }) {
       <td className="py-3 text-right">
         <div className="flex items-center justify-end gap-1">
           {state.ok && <span className="mr-1 text-xs text-emerald-700">Guardado</span>}
+          <button type="button" onClick={() => setClosing((v) => !v)} className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-sm font-medium text-amber-700 hover:bg-amber-50">
+            <AlarmClock className="size-4" /> {d.registration_closes_at ? "Cambiar cierre" : "Programar cierre"}
+          </button>
           <button type="button" onClick={() => setEditing(true)} className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-sm font-medium text-indigo-700 hover:bg-indigo-50">
             <Pencil className="size-4" /> Editar
           </button>
@@ -182,5 +188,62 @@ function DateRow({ eventId, date: d }: { eventId: string; date: EventDate }) {
         </div>
       </td>
     </tr>
+  );
+}
+
+/** "2026-11-20T18:00" en la zona del evento, para el campo datetime-local. */
+function toLocalInput(iso: string, timezone: string) {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    }).formatToParts(new Date(iso)).map((x) => [x.type, x.value]),
+  );
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+}
+
+function formatClose(iso: string, timezone: string) {
+  return new Intl.DateTimeFormat("es-PE", {
+    timeZone: timezone, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
+  }).format(new Date(iso));
+}
+
+function CloseStatus({ closesAt, timezone }: { closesAt: string | null; timezone: string }) {
+  if (!closesAt) return null;
+  const closed = new Date(closesAt).getTime() <= Date.now();
+  return (
+    <p className={`mt-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${closed ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-800"}`}>
+      <AlarmClock className="size-3.5" />
+      {closed ? `Inscripciones cerradas (${formatClose(closesAt, timezone)})` : `Cierra ${formatClose(closesAt, timezone)}`}
+    </p>
+  );
+}
+
+/** Programa el cierre de inscripciones de una fecha (fecha y hora en la zona del evento). */
+function CloseForm({ eventId, date: d, timezone, onDone }: { eventId: string; date: EventDate; timezone: string; onDone: () => void }) {
+  const [state, action] = useActionState<FormState, FormData>(scheduleDateClose, {});
+  const [value, setValue] = useState(d.registration_closes_at ? toLocalInput(d.registration_closes_at, timezone) : "");
+  useEffect(() => { if (state.ok) onDone(); }, [state, onDone]);
+  return (
+    <form action={action} className="mt-2 max-w-xs space-y-2 rounded-xl border border-amber-200 bg-amber-50/60 p-3">
+      <input type="hidden" name="eventId" value={eventId} />
+      <input type="hidden" name="dateId" value={d.id} />
+      <label className="label text-xs" htmlFor={`close-${d.id}`}>Cerrar inscripciones el</label>
+      <input
+        id={`close-${d.id}`} name="closesAt" type="datetime-local" required className="input"
+        value={value} onChange={(e) => setValue(e.target.value)}
+      />
+      <p className="text-xs text-slate-500">Hora de {timezone.replace("America/", "").replace("_", " ")}. Desde ese momento nadie más podrá confirmar para esta fecha.</p>
+      <FieldError error={state.fieldErrors?.closesAt} />
+      {state.message && !state.ok && <FormMessage state={state} />}
+      <div className="flex flex-wrap gap-2">
+        <SubmitButton className="btn-dark py-2" pendingLabel="Guardando…">Guardar cierre</SubmitButton>
+        {d.registration_closes_at && (
+          <button type="submit" name="clear" value="1" formNoValidate className="btn-ghost py-2">
+            Quitar cierre
+          </button>
+        )}
+        <button type="button" onClick={onDone} className="btn-ghost px-3 py-2" aria-label="Cancelar"><X className="size-4" /></button>
+      </div>
+    </form>
   );
 }

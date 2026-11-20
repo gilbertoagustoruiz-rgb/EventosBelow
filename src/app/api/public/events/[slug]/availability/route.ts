@@ -11,7 +11,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ slug: s
 
   const dates = await getPublicDates(event);
   return NextResponse.json(
-    { open: event.registration_open, dates: dates.map((d) => ({ id: d.id, remaining: d.remaining })) },
+    { open: event.registration_open, dates: dates.map((d) => ({ id: d.id, remaining: d.remaining, closed: d.closed })) },
     { headers: { "Cache-Control": "no-store" } },
   );
 }

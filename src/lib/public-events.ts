@@ -32,7 +32,9 @@ export async function getPublicEvent(slug: string) {
 export async function getPublicDates(event: Pick<PublicEvent, "id" | "timezone">): Promise<PublicDateOption[]> {
   return query<PublicDateOption>(
     `select id, event_day, starts_at::text, ends_at::text, label, capacity,
-            greatest(0, capacity - registered_count) as remaining
+            greatest(0, capacity - registered_count) as remaining,
+            registration_closes_at as closes_at,
+            coalesce(registration_closes_at <= now(), false) as closed
        from event_dates
       where event_id = $1 and event_day >= (now() at time zone $2)::date
       order by event_day, starts_at`,

@@ -174,7 +174,7 @@ export default async function EventAdminPage({ params, searchParams }: Props) {
       {/* Fechas y aforo ------------------------------------------------------------- */}
       <section id="fechas" className="card p-4 sm:p-6">
         <h2 className="mb-4 text-lg font-semibold">Fechas y aforo</h2>
-        <DatesManager eventId={event.id} dates={dates} />
+        <DatesManager eventId={event.id} dates={dates} timezone={event.timezone} />
       </section>
 
       {/* Invitados ----------------------------------------------------------------- */}

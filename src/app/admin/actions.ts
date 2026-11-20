@@ -244,6 +244,27 @@ export async function updateEventDate(_: FormState, fd: FormData): Promise<FormS
   return { ok: true, message: "Fecha actualizada." };
 }
 
+/** Programa (o quita) el cierre de inscripciones de una fecha. La hora se toma en la zona del evento. */
+export async function scheduleDateClose(_: FormState, fd: FormData): Promise<FormState> {
+  const eventId = str(fd, "eventId") ?? "";
+  const dateId = str(fd, "dateId") ?? "";
+  const closesAt = fd.get("clear") === "1" ? "" : (str(fd, "closesAt") ?? "");
+  if (!UUID.test(dateId)) return { message: "Fecha no válida." };
+  const { event } = await requireEvent(eventId, "admin");
+  if (closesAt && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(closesAt)) return { fieldErrors: { closesAt: "Elige fecha y hora" } };
+
+  const res = await query<{ id: string }>(
+    `update event_dates
+        set registration_closes_at = case when $3 = '' then null else ($3::timestamp at time zone $4) end
+      where id = $1 and event_id = $2 returning id`,
+    [dateId, event.id, closesAt, event.timezone],
+  );
+  if (!res.length) return { message: "La fecha ya no existe." };
+  revalidatePath(`/admin/eventos/${event.id}`);
+  revalidatePath("/evento/[slug]", "page");
+  return { ok: true, message: closesAt ? "Cierre programado." : "Cierre quitado: las inscripciones siguen abiertas." };
+}
+
 export async function deleteEventDate(fd: FormData) {
   const eventId = str(fd, "eventId") ?? "";
   const dateId = str(fd, "dateId") ?? "";

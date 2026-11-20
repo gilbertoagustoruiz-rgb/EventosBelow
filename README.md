@@ -47,6 +47,7 @@ Jerarquía: **Cliente → Proyecto → Eventos**. Cada evento tiene fechas con a
 ### 1. Administración
 - **Clientes y proyectos**: cada cliente nace con el proyecto «General»; se pueden crear más y archivarlos.
 - **Eventos**: proyecto, nombre, descripción, lugar, enlace (`slug`), **logo** y **color primario** con vista previa; acompañantes *Sin / Opcional / Obligatorio* con **máximo configurable (hasta 10)**, cada uno con nombre y documento; publicación e inscripciones abiertas/cerradas.
+- **Cierre programado de inscripciones** por fecha («Programar cierre»): desde la fecha y hora elegidas (zona del evento) ya no se puede confirmar ni cambiar acompañantes para esa fecha; el invitado ve «Confirma hasta…» y luego «Inscripciones cerradas». El administrador puede seguir editando.
 - **Fechas y aforo**: varias fechas por evento con horario, etiqueta y aforo, todo editable (el aforo no baja de los cupos ocupados; los confirmados siguen a su fecha). El aforo cuenta solo titulares: los acompañantes se registran pero no ocupan cupo.
 - **Base de invitados**: carga desde Excel (.xlsx, hasta 5 000 filas) con vista previa fila por fila y la lista de columnas reconocidas e ignoradas; reconoce variantes de encabezados (`N° de documento`, `Id RH`, `Código vendedor`, `Nombre Completo`, `Fecha de asistencia`…). Si trae **fecha de asistencia**, el invitado solo puede confirmar esa fecha. Si el documento ya existe, actualiza sus datos. También se agregan o quitan invitados uno a uno, y se ve quién ya confirmó su día.
 - **Editar o eliminar asistentes** (solo administrador general): datos del titular, cambio de fecha (mueve su cupo), acompañantes (editar, agregar, quitar), anular un ingreso marcado por error y eliminar la inscripción liberando su cupo.
@@ -125,7 +126,7 @@ Funciones SQL (la lógica crítica vive en la base de datos):
 ```
 .do/app.yaml                  Especificación de DigitalOcean App Platform
 db/
-  migrations/                 0001…0015 (esquema y funciones)
+  migrations/                 0001…0016 (esquema y funciones)
   seed-demo.sql               Cliente y evento de ejemplo (opcional)
 scripts/
   migrate.mjs                 Aplica migraciones pendientes (npm run db:migrate)

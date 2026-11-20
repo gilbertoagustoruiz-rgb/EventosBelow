@@ -46,6 +46,7 @@ const DB_ERRORS: Record<string, string> = {
   DUPLICATE: "Ya confirmaste tu asistencia a este evento.",
   EVENT_CLOSED: "Las inscripciones para este evento están cerradas.",
   DATE_PAST: "Este día ya pasó.",
+  DATE_CLOSED: "Las inscripciones para esta fecha ya cerraron.",
   DATE_NOT_FOUND: "El día seleccionado ya no está disponible.",
   NOT_INVITED: "No encontramos tus datos en la lista de invitados de este evento.",
   TOO_MANY_COMPANIONS: "Superaste el número máximo de acompañantes permitido.",

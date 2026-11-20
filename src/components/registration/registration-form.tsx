@@ -19,6 +19,7 @@ interface Props {
   companionMode: CompanionMode;
   maxCompanions: number;
   dates: PublicDateOption[];
+  timezone?: string;
 }
 
 interface CompanionForm { fullName: string; documentType: DocumentType; documentNumber: string }
@@ -28,11 +29,12 @@ const EMPTY_COMPANION: CompanionForm = { fullName: "", documentType: "DNI", docu
  * Paso 1: el asistente escribe su DNI o código de vendedor y traemos sus datos de la base.
  * Paso 2: confirma el día al que asistirá (y acompañantes si el evento lo permite).
  */
-export function RegistrationForm({ slug, companionMode, maxCompanions, dates }: Props) {
+export function RegistrationForm({ slug, companionMode, maxCompanions, dates, timezone = "America/Lima" }: Props) {
   const router = useRouter();
   const [code, setCode] = useState("");
   const [invitee, setInvitee] = useState<InviteePreview | null>(null);
-  const [dateId, setDateId] = useState<string | null>(dates.length === 1 && dates[0].remaining > 0 ? dates[0].id : null);
+  const [dateId, setDateId] = useState<string | null>(dates.length === 1 && dates[0].remaining > 0 && !dates[0].closed ? dates[0].id : null);
+  const [closedIds, setClosedIds] = useState<Set<string>>(() => new Set(dates.filter((d) => d.closed).map((d) => d.id)));
   const [remaining, setRemaining] = useState<Record<string, number>>(() =>
     Object.fromEntries(dates.map((d) => [d.id, d.remaining])),
   );
@@ -55,7 +57,8 @@ export function RegistrationForm({ slug, companionMode, maxCompanions, dates }: 
     try {
       const res = await fetch(`/api/public/events/${slug}/availability`, { cache: "no-store" });
       if (!res.ok) return;
-      const json: { open: boolean; dates: { id: string; remaining: number }[] } = await res.json();
+      const json: { open: boolean; dates: { id: string; remaining: number; closed: boolean }[] } = await res.json();
+      setClosedIds(new Set(json.dates.filter((d) => d.closed).map((d) => d.id)));
       setOpen(json.open);
       setRemaining(Object.fromEntries(json.dates.map((d) => [d.id, d.remaining])));
     } catch {
@@ -73,7 +76,7 @@ export function RegistrationForm({ slug, companionMode, maxCompanions, dates }: 
     };
   }, [refreshAvailability]);
 
-  const selectedLeft = dateId ? (remaining[dateId] ?? 0) : null;
+  const selectedLeft = dateId ? (closedIds.has(dateId) ? 0 : (remaining[dateId] ?? 0)) : null;
   const selectedDate = dates.find((d) => d.id === dateId);
   const selectedInsufficient = selectedLeft !== null && selectedLeft < 1;
 
@@ -218,7 +221,8 @@ export function RegistrationForm({ slug, companionMode, maxCompanions, dates }: 
           {dates.filter((d) => !invitee.assignedDateId || d.id === invitee.assignedDateId).map((d) => {
             const left = remaining[d.id] ?? 0;
             const notAssigned = Boolean(invitee.assignedDateId) && d.id !== invitee.assignedDateId;
-            const disabled = notAssigned || left < 1;
+            const closed = closedIds.has(d.id);
+            const disabled = notAssigned || closed || left < 1;
             const selected = d.id === dateId;
             return (
               <button
@@ -245,15 +249,19 @@ export function RegistrationForm({ slug, companionMode, maxCompanions, dates }: 
                   {formatTime(d.starts_at)} – {formatTime(d.ends_at)}
                 </p>
                 {/* Sin mostrar cuántos cupos quedan: solo se avisa si la fecha se llenó */}
-                {(notAssigned || left === 0) && (
-                  <p className="mt-3 text-sm font-medium text-red-600">{notAssigned ? "No es tu fecha asignada" : "Sin cupos"}</p>
+                {notAssigned || closed || left === 0 ? (
+                  <p className="mt-3 text-sm font-medium text-red-600">
+                    {notAssigned ? "No es tu fecha asignada" : closed ? "Inscripciones cerradas" : "Sin cupos"}
+                  </p>
+                ) : (
+                  d.closes_at && <p className="mt-3 text-xs font-medium text-amber-700">Confirma hasta el {formatDeadline(d.closes_at, timezone)}</p>
                 )}
               </button>
             );
           })}
         </div>
         {errors.eventDateId && <FieldError>{errors.eventDateId}</FieldError>}
-        {selectedInsufficient && <FieldError>El día elegido ya no tiene cupos. Comunícate con el organizador.</FieldError>}
+        {selectedInsufficient && <FieldError>Las inscripciones para esta fecha están cerradas o sin cupos. Comunícate con el organizador.</FieldError>}
       </Section>
 
       {allowCompanions && (
@@ -366,4 +374,11 @@ function FieldError({ children }: { children: React.ReactNode }) {
 
 function Notice({ children }: { children: React.ReactNode }) {
   return <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-center text-slate-600">{children}</div>;
+}
+
+/** Fecha y hora de cierre en la zona del evento. */
+function formatDeadline(iso: string, timeZone: string) {
+  return new Intl.DateTimeFormat("es-PE", {
+    timeZone, weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit",
+  }).format(new Date(iso));
 }

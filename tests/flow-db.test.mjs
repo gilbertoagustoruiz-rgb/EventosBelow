@@ -366,3 +366,22 @@ test("administrador: editar, cambiar de fecha, anular ingreso y eliminar asisten
     await cleanup(s);
   }
 });
+
+test("cierre programado: pasada la hora no se confirma ni se cambian acompañantes", async () => {
+  const s = await seed({ max: 2 });
+  try {
+    const a = await invitee(s);
+    const r = await register(s, s.day, a); // antes del cierre
+    await pool.query("update event_dates set registration_closes_at = now() + interval '1 hour' where id = $1", [s.day]);
+    assert.ok((await register(s, s.day, await invitee(s))).out_token, "con cierre futuro sigue abierta");
+
+    await pool.query("update event_dates set registration_closes_at = now() - interval '1 minute' where id = $1", [s.day]);
+    await assert.rejects(register(s, s.day, await invitee(s)), err(/DATE_CLOSED/));
+    await assert.rejects(pool.query("select add_companion($1,'Uno','DNI','71234567')", [r.out_registration_id]), /DATE_CLOSED/);
+    assert.ok((await register(s, s.day2, await invitee(s))).out_token, "la otra fecha no se ve afectada");
+    const admin = await register(s, s.day, null, [], { admin: true });
+    assert.ok(admin.out_token, "el administrador puede inscribir después del cierre");
+  } finally {
+    await cleanup(s);
+  }
+});

@@ -50,7 +50,8 @@ export default async function TicketPage({ params, searchParams }: Props) {
             e.slug, e.name, e.venue, e.logo_url, e.primary_color,
             d.event_day, d.starts_at::text, d.ends_at::text, d.label, e.companion_mode, e.max_companions,
             (e.is_published and e.registration_open and r.status <> 'CANCELADO'
-             and d.event_day >= (now() at time zone e.timezone)::date) as can_change
+             and d.event_day >= (now() at time zone e.timezone)::date
+             and (d.registration_closes_at is null or d.registration_closes_at > now())) as can_change
        from registrations r
        join events e on e.id = r.event_id
        join event_dates d on d.id = r.event_date_id

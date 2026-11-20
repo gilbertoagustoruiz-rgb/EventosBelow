@@ -43,6 +43,8 @@ export interface EventDate {
   label: string | null;
   capacity: number;
   registered_count: number;
+  /** Cierre programado de inscripciones para esta fecha (ISO) */
+  registration_closes_at: string | null;
 }
 
 export interface Registration {
@@ -76,6 +78,9 @@ export interface PublicDateOption {
   label: string | null;
   capacity: number;
   remaining: number;
+  /** Cierre programado (ISO) y si ya pasó */
+  closes_at: string | null;
+  closed: boolean;
 }
 
 export interface Companion {
