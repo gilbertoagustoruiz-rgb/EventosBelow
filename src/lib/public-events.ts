@@ -16,13 +16,14 @@ export type PublicEvent = Pick<
   | "timezone"
   | "is_published"
   | "registration_open"
+  | "access_mode"
 >;
 
 /** Evento publicado por slug, solo con campos públicos. */
 export async function getPublicEvent(slug: string) {
   return queryOne<PublicEvent>(
     `select id, name, slug, description, venue, logo_url, primary_color, companion_mode, max_companions,
-            timezone, is_published, registration_open
+            timezone, is_published, registration_open, access_mode
        from events where slug = $1 and is_published`,
     [slug],
   );

@@ -38,6 +38,7 @@ export default async function CheckinPage({ params }: { params: Promise<{ eventI
         timezone={event.timezone}
         dates={dates}
         initialDateId={initial.id}
+        attendanceOnly={event.access_mode === "ASISTENCIA"}
         operator={viewer.fullName ?? viewer.email ?? viewer.username}
       />
     </div>

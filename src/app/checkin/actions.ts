@@ -2,7 +2,7 @@
 
 import { z } from "zod";
 import { checkinAccess } from "@/lib/auth";
-import { query, queryOne } from "@/lib/db";
+import { pgMessage, query, queryOne } from "@/lib/db";
 import type { Registration } from "@/lib/types";
 
 /** Estado visual de una validación */
@@ -12,6 +12,7 @@ export type LookupState =
   | "WRONG_DATE" //       rojo: registrado para otra fecha
   | "CANCELLED" //        rojo
   | "NOT_FOUND" //        rojo
+  | "FULL" //             rojo: aforo completo (evento solo asistencia)
   | "NO_ACCESS"; //       rojo: el enlace de acreditación ya no es válido
 
 export interface CheckinCompanion {
@@ -35,6 +36,8 @@ export interface CheckinPerson {
   companions: CheckinCompanion[];
   eventDateId: string;
   status: Registration["status"];
+  /** Invitado de la base aún sin inscripción (evento «solo asistencia»): se inscribe al verificarlo */
+  fromBase?: boolean;
 }
 
 export interface LookupResult {
@@ -114,6 +117,8 @@ const lookupSchema = z.object({
   eventDateId: z.string().uuid(),
   token: z.string().optional(),
   registrationId: z.string().uuid().optional(),
+  /** Invitado de la base elegido en la búsqueda (evento «solo asistencia») */
+  inviteeId: z.string().uuid().optional(),
   /** DNI / documento (titular o acompañante) o código de vendedor, búsqueda exacta */
   code: z.string().trim().max(40).optional(),
   /** Varios candidatos (pistola lectora / DNI): se usa el primero que exista */
@@ -126,12 +131,19 @@ const lookupSchema = z.object({
  * No marca ingresos. Las lecturas por QR o documento quedan en la bitácora (incluidas las alertas).
  */
 export async function lookupRegistration(input: z.input<typeof lookupSchema>): Promise<LookupResult> {
-  const { eventId, eventDateId, token, registrationId, code, codes, method, key } = lookupSchema.parse(input);
+  const { eventId, eventDateId, token, registrationId, inviteeId, code, codes, method, key } = lookupSchema.parse(input);
   const access = await checkinAccess(eventId, key);
   if (!access) return { state: "NO_ACCESS", person: null };
 
   let row: Row | null = null;
-  if (registrationId) {
+  let full = false;
+  if (inviteeId) {
+    if (await attendanceOnly(eventId)) {
+      const m = await fromInvitee(eventId, eventDateId, inviteeId);
+      row = m.row;
+      full = m.full;
+    }
+  } else if (registrationId) {
     row = await queryOne<Row>(`${SELECT} where r.event_id = $1 and r.id = $2`, [eventId, registrationId]);
   } else if (token && /^[a-f0-9]{32}$/i.test(token)) {
     row = await queryOne<Row>(`${SELECT} where r.event_id = $1 and r.token = $2`, [eventId, token.toLowerCase()]);
@@ -140,7 +152,19 @@ export async function lookupRegistration(input: z.input<typeof lookupSchema>): P
       row = await findByCode(eventId, eventDateId, candidate);
       if (row) break;
     }
+    // Solo asistencia: si no tiene inscripción pero está en la base, se inscribe al presentarse
+    if (!row && (await attendanceOnly(eventId))) {
+      for (const candidate of code ? [code] : codes!) {
+        const inv = await findInvitee(eventId, candidate);
+        if (!inv) continue;
+        const m = await fromInvitee(eventId, eventDateId, inv);
+        row = m.row;
+        full = m.full;
+        break;
+      }
+    }
   }
+  if (full) return { state: "FULL", person: null };
 
   const state: LookupState = row ? evaluate(row, eventDateId) : "NOT_FOUND";
   const logged = code ?? codes?.[0];
@@ -178,13 +202,67 @@ function findByCode(eventId: string, eventDateId: string, code: string) {
     );
 }
 
+async function attendanceOnly(eventId: string) {
+  const e = await queryOne<{ access_mode: string }>("select access_mode from events where id = $1", [eventId]);
+  return e?.access_mode === "ASISTENCIA";
+}
+
+/** Invitado de la base por documento o código (exacto) */
+async function findInvitee(eventId: string, code: string) {
+  const doc = code.toUpperCase().replace(/[\s.-]/g, "");
+  const inv = await queryOne<{ id: string }>(
+    `select id from invitees
+      where event_id = $1
+        and (document_number = $2 or upper(employee_code) = upper($3)
+             or regexp_replace(upper(employee_code), '[[:space:].-]', '', 'g') = $2)
+      limit 1`,
+    [eventId, doc, code.trim()],
+  );
+  return inv?.id ?? null;
+}
+
+/**
+ * Evento «solo asistencia»: crea la inscripción del invitado (en su fecha asignada o en la fecha activa)
+ * al verificarlo en puerta. Si ya la tiene, la devuelve.
+ */
+async function fromInvitee(eventId: string, eventDateId: string, inviteeId: string): Promise<{ row: Row | null; full: boolean }> {
+  const existing = () =>
+    queryOne<Row>(
+      `${SELECT} where r.event_id = $1 and r.invitee_id = $2 order by (r.status = 'CANCELADO'), r.created_at desc limit 1`,
+      [eventId, inviteeId],
+    );
+  const found = await existing();
+  if (found) return { row: found, full: false };
+  const inv = await queryOne<{ event_date_id: string | null; document_type: string; document_number: string; full_name: string }>(
+    "select event_date_id, document_type, document_number, full_name from invitees where id = $1 and event_id = $2",
+    [inviteeId, eventId],
+  );
+  if (!inv) return { row: null, full: false };
+  try {
+    await query(
+      "select * from register_attendee($1, $2, $3, null, null, $4::document_type, $5, null, null, null, '[]'::jsonb, true)",
+      [inv.event_date_id ?? eventDateId, inviteeId, inv.full_name, inv.document_type, inv.document_number],
+    );
+  } catch (err) {
+    const code = pgMessage(err);
+    if (code === "SOLD_OUT") return { row: null, full: true };
+    if (code !== "DUPLICATE") throw err; // otro promotor lo inscribió al mismo tiempo
+  }
+  return { row: await existing(), full: false };
+}
+
 /** "12345678" → "•••••678" (la bitácora no guarda documentos de personas no inscritas) */
 function maskCode(v: string) {
   const s = v.trim();
   return s.length <= 3 ? s : "•".repeat(Math.min(s.length - 3, 6)) + s.slice(-3);
 }
 
-const searchSchema = z.object({ eventId: z.string().uuid(), key: KEY, q: z.string().trim().min(2).max(80) });
+const searchSchema = z.object({
+  eventId: z.string().uuid(),
+  key: KEY,
+  q: z.string().trim().min(2).max(80),
+  eventDateId: z.string().uuid().optional(),
+});
 
 /**
  * Búsqueda predictiva por nombre, correo, documento o código de vendedor (titular o acompañantes).
@@ -193,7 +271,7 @@ const searchSchema = z.object({ eventId: z.string().uuid(), key: KEY, q: z.strin
 export async function searchRegistrations(input: z.input<typeof searchSchema>): Promise<CheckinPerson[] | null> {
   const parsed = searchSchema.safeParse(input);
   if (!parsed.success) return [];
-  const { eventId, q, key } = parsed.data;
+  const { eventId, q, key, eventDateId } = parsed.data;
   if (!(await checkinAccess(eventId, key))) return null;
 
   // Escapa comodines de LIKE; los valores van parametrizados
@@ -213,7 +291,35 @@ export async function searchRegistrations(input: z.input<typeof searchSchema>): 
       limit 15`,
     [eventId, term, doc],
   );
-  return rows.map(toPerson);
+  const people = rows.map(toPerson);
+
+  // Solo asistencia: también los invitados de la base que aún no ingresan
+  if (people.length < 15 && (await attendanceOnly(eventId))) {
+    const base = await query<{
+      id: string; full_name: string; document_type: string; document_number: string; employee_code: string | null;
+      email: string | null; company: string | null; job_title: string | null; event_date_id: string | null;
+    }>(
+      `select i.id, i.full_name, i.document_type, i.document_number, i.employee_code, i.email, i.company, i.job_title, i.event_date_id
+         from invitees i
+        where i.event_id = $1
+          and not exists (select 1 from registrations r where r.invitee_id = i.id)
+          and (i.full_name ilike '%' || $2 || '%'
+            or ($3 <> '' and (i.document_number like $3 || '%' or upper(i.employee_code) like $3 || '%')))
+        order by i.full_name
+        limit $4`,
+      [eventId, term, doc, 15 - people.length],
+    );
+    for (const i of base) {
+      people.push({
+        id: i.id, fullName: i.full_name, documentType: i.document_type, documentNumber: i.document_number,
+        employeeCode: i.employee_code, email: i.email, company: i.company, jobTitle: i.job_title,
+        holderCheckedInAt: null, companions: [], eventDateId: i.event_date_id ?? eventDateId ?? "",
+        status: "REGISTRADO", fromBase: true,
+      });
+    }
+    people.sort((a, b) => a.fullName.localeCompare(b.fullName, "es"));
+  }
+  return people;
 }
 
 const checkInSchema = z.object({

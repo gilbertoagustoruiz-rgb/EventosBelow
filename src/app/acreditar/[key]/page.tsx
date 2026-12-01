@@ -41,6 +41,7 @@ export default async function KeyCheckinPage({ params }: { params: Promise<{ key
         timezone={event.timezone}
         dates={dates}
         initialDateId={initial.id}
+        attendanceOnly={event.access_mode === "ASISTENCIA"}
       />
     </div>
   );

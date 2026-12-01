@@ -30,7 +30,12 @@ export default async function PublicEventPage({ params }: Params) {
       <EventHeader name={event.name} logoUrl={event.logo_url} venue={event.venue} />
       <main className="mx-auto -mt-8 max-w-3xl px-4 pb-16 sm:px-8">
         <div className="card p-5 sm:p-8">
-          {event.registration_open ? (
+          {event.access_mode === "ASISTENCIA" ? (
+            <div className="py-6 text-center">
+              <p className="text-lg font-semibold text-slate-900">Este evento no requiere confirmación previa</p>
+              <p className="mt-2 text-slate-600">Preséntate en el ingreso con tu <b>DNI físico</b>.</p>
+            </div>
+          ) : event.registration_open ? (
             <RegistrationForm slug={event.slug} companionMode={event.companion_mode} maxCompanions={event.max_companions} dates={dates} timezone={event.timezone} />
           ) : (
             <p className="py-6 text-center text-slate-600">Las inscripciones para este evento están cerradas.</p>

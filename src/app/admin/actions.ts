@@ -71,6 +71,7 @@ const eventSchema = z.object({
   description: z.string().trim().max(2000).optional(),
   venue: z.string().trim().max(200).optional(),
   primaryColor: hexColorSchema,
+  accessMode: z.enum(["CONFIRMACION", "ASISTENCIA"]),
   companionMode: z.enum(["NONE", "OPTIONAL", "REQUIRED"]),
   maxCompanions: z.coerce.number().int().min(0).max(10, "Máximo 10 acompañantes"),
   isPublished: z.boolean(),
@@ -107,7 +108,8 @@ export async function saveEvent(_: FormState, fd: FormData): Promise<FormState> 
     description: str(fd, "description"),
     venue: str(fd, "venue"),
     primaryColor: str(fd, "primaryColor"),
-    companionMode: str(fd, "companionMode"),
+    accessMode: str(fd, "accessMode") || "CONFIRMACION",
+    companionMode: str(fd, "companionMode") || "NONE",
     maxCompanions: str(fd, "maxCompanions") || "1",
     isPublished: fd.get("isPublished") === "on",
     registrationOpen: fd.get("registrationOpen") === "on",
@@ -119,6 +121,8 @@ export async function saveEvent(_: FormState, fd: FormData): Promise<FormState> 
     [d.projectId],
   );
   if (!project || !canAdminTenant(viewer, project.tenant_id)) return { fieldErrors: { projectId: "Proyecto no válido" } };
+  // Solo asistencia: no hay portal donde registrar acompañantes
+  if (d.accessMode === "ASISTENCIA") d.companionMode = "NONE";
   // Sin acompañantes ⇔ máximo 0; con acompañantes, al menos 1
   const maxCompanions = d.companionMode === "NONE" ? 0 : Math.max(1, d.maxCompanions);
 
@@ -133,6 +137,7 @@ export async function saveEvent(_: FormState, fd: FormData): Promise<FormState> 
     d.registrationOpen,
     maxCompanions,
     d.projectId,
+    d.accessMode,
   ];
 
   let id = eventId;
@@ -143,15 +148,16 @@ export async function saveEvent(_: FormState, fd: FormData): Promise<FormState> 
       if (event.tenant_id !== project.tenant_id) return { fieldErrors: { projectId: "El proyecto debe ser del mismo cliente" } };
       await query(
         `update events set name = $1, slug = $2, description = $3, venue = $4, primary_color = $5,
-                companion_mode = $6, is_published = $7, registration_open = $8, max_companions = $9, project_id = $10
-          where id = $11`,
+                companion_mode = $6, is_published = $7, registration_open = $8, max_companions = $9, project_id = $10,
+                access_mode = $11
+          where id = $12`,
         [...values, event.id],
       );
     } else {
       const row = await queryOne<{ id: string }>(
         `insert into events (name, slug, description, venue, primary_color, companion_mode, is_published, registration_open,
-                             max_companions, project_id, tenant_id)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning id`,
+                             max_companions, project_id, access_mode, tenant_id)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) returning id`,
         [...values, project.tenant_id],
       );
       id = row!.id;

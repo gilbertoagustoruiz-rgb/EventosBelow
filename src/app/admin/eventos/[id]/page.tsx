@@ -133,9 +133,15 @@ export default async function EventAdminPage({ params, searchParams }: Props) {
       <nav aria-label="Secciones del evento" className="flex flex-wrap gap-2">
         {[["fechas", "1. Fechas y cupos"], ["invitados", "2. Invitados"], ["personal", "3. Personal"], ["inscripciones", "4. Inscripciones"], ["configuracion", "5. Configuración"]].map(([anchor, label]) => <a key={anchor} href={`#${anchor}`} className="btn-ghost">{label}</a>)}
       </nav>
-      {(!dates.length || !event.is_published) && <aside className="rounded-2xl border border-indigo-100 bg-indigo-50 p-5 text-sm text-indigo-900"><h2 className="font-semibold">Prepara tu evento para recibir inscripciones</h2><ul className="mt-2 space-y-1"><li>{dates.length ? "✓ Ya agregaste las fechas." : "1. Agrega al menos una fecha con sus cupos."}</li><li>{inviteeCount?.n ? `✓ Base de invitados cargada (${inviteeCount.n}).` : "2. Carga la base de invitados: solo ellos podrán confirmar su asistencia."}</li><li>{event.is_published ? "✓ El evento está publicado." : "3. Activa «Publicado» en Configuración cuando esté listo."}</li><li>4. Comparte el enlace con tus invitados: confirman con su DNI o código.</li></ul></aside>}
+      {(!dates.length || !event.is_published) && <aside className="rounded-2xl border border-indigo-100 bg-indigo-50 p-5 text-sm text-indigo-900"><h2 className="font-semibold">Prepara tu evento para recibir inscripciones</h2><ul className="mt-2 space-y-1"><li>{dates.length ? "✓ Ya agregaste las fechas." : "1. Agrega al menos una fecha con sus cupos."}</li><li>{inviteeCount?.n ? `✓ Base de invitados cargada (${inviteeCount.n}).` : "2. Carga la base de invitados: solo ellos podrán confirmar su asistencia."}</li><li>{event.is_published ? "✓ El evento está publicado." : "3. Activa «Publicado» en Configuración cuando esté listo."}</li><li>{event.access_mode === "ASISTENCIA" ? "4. Asigna el personal de acreditación: los invitados ingresan con su DNI o código." : "4. Comparte el enlace con tus invitados: confirman con su DNI o código."}</li></ul></aside>}
 
       {/* Enlace público --------------------------------------------------------------- */}
+      {event.access_mode === "ASISTENCIA" ? (
+        <div className="card flex flex-wrap items-center gap-3 border-sky-200 bg-sky-50 p-4 text-sm text-sky-900">
+          <span className="rounded-full bg-sky-600 px-2.5 py-1 text-xs font-semibold text-white">Solo portal de asistencia</span>
+          Sin confirmación previa: el personal acredita en puerta con el DNI o código de la base cargada. Cámbialo en Configuración.
+        </div>
+      ) : (
       <div className="card flex flex-wrap items-center gap-3 p-4">
         <span className="text-sm font-medium text-slate-700">Enlace de registro:</span>
         <code className="min-w-0 flex-1 break-all rounded bg-slate-100 px-2 py-1 text-sm">{publicUrl}</code>
@@ -143,6 +149,7 @@ export default async function EventAdminPage({ params, searchParams }: Props) {
         <GenerateQr eventId={event.id} eventName={event.name} url={publicUrl} />
         {!event.is_published && <span className="text-xs font-medium text-amber-700">Aún no publicado</span>}
       </div>
+      )}
 
       {/* Enlace de acreditación ------------------------------------------------------ */}
       <div className="card space-y-3 p-4">

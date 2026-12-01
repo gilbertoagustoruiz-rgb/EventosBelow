@@ -114,7 +114,7 @@ export async function lookupInvitee(slug: string, value: string): Promise<Lookup
   }
 
   const event = await queryOne<{ id: string; registration_open: boolean }>(
-    "select id, registration_open from events where slug = $1 and is_published",
+    "select id, registration_open and access_mode = 'CONFIRMACION' as registration_open from events where slug = $1 and is_published",
     [slug],
   );
   if (!event) return { state: "INVALID", message: "Evento no válido." };
@@ -164,7 +164,7 @@ export async function confirmRegistration(slug: string, input: ConfirmationInput
   }>(
     `select e.id as event_id, d.event_day, d.starts_at::text, d.ends_at::text, e.name, e.venue, e.primary_color
        from event_dates d join events e on e.id = d.event_id
-      where d.id = $1 and e.slug = $2`,
+      where d.id = $1 and e.slug = $2 and e.access_mode = 'CONFIRMACION'`,
     [d.eventDateId, slug],
   );
   if (!ctx) return { ok: false, code: "DATE_NOT_FOUND", message: DB_ERRORS.DATE_NOT_FOUND };

@@ -23,7 +23,7 @@ export default async function Home() {
     `select e.id, e.name, e.slug, e.venue, e.primary_color, min(d.event_day) as first_day
        from events e
        join event_dates d on d.event_id = e.id
-      where e.is_published and e.registration_open
+      where e.is_published and e.registration_open and e.access_mode = 'CONFIRMACION'
         and d.event_day >= (now() at time zone e.timezone)::date
       group by e.id
       order by first_day, e.name`,

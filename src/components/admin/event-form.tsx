@@ -22,7 +22,21 @@ const COMPANION_OPTIONS = [
   { value: "REQUIRED", title: "Obligatorio", hint: "Debe registrar al menos un acompañante" },
 ] as const;
 
+const ACCESS_OPTIONS = [
+  {
+    value: "CONFIRMACION",
+    title: "Confirmación + asistencia",
+    hint: "Enlace y QR para que los invitados confirmen su asistencia y reciban su entrada. En puerta se acredita con el QR o el DNI.",
+  },
+  {
+    value: "ASISTENCIA",
+    title: "Solo portal de asistencia",
+    hint: "Sin confirmación previa: en puerta se acredita con el DNI o código de la base cargada.",
+  },
+] as const;
+
 export function EventForm({ event, projects, defaultProjectId }: Props) {
+  const [accessMode, setAccessMode] = useState<"CONFIRMACION" | "ASISTENCIA">(event?.access_mode ?? "CONFIRMACION");
   const [companionMode, setCompanionMode] = useState(event?.companion_mode ?? "NONE");
   // Al editar, solo proyectos del mismo cliente
   const options = event ? projects.filter((p) => p.tenant_id === event.tenant_id) : projects;
@@ -197,8 +211,27 @@ export function EventForm({ event, projects, defaultProjectId }: Props) {
         </div>
       </section>
 
-      {/* Reglas -------------------------------------------------------------------- */}
+      {/* Modalidad ------------------------------------------------------------------ */}
       <section className="space-y-4">
+        <div>
+          <h3 className="text-lg font-semibold">Modalidad del evento</h3>
+          <p className="mt-1 text-sm text-slate-500">Puedes cambiarla después desde Configuración.</p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {ACCESS_OPTIONS.map((o) => (
+            <label key={o.value} className="flex cursor-pointer gap-3 rounded-xl border border-slate-200 p-4 has-[:checked]:border-slate-900 has-[:checked]:ring-2 has-[:checked]:ring-slate-900/10">
+              <input type="radio" name="accessMode" value={o.value} checked={accessMode === o.value} onChange={() => setAccessMode(o.value)} className="mt-1" />
+              <span className="text-sm">
+                <span className="block font-medium">{o.title}</span>
+                <span className="text-slate-500">{o.hint}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </section>
+
+      {/* Reglas -------------------------------------------------------------------- */}
+      {accessMode === "CONFIRMACION" && <section className="space-y-4">
         <h3 className="font-semibold">Acompañante</h3>
         <div className="grid gap-3 sm:grid-cols-3">
           {COMPANION_OPTIONS.map((o) => (
@@ -220,7 +253,7 @@ export function EventForm({ event, projects, defaultProjectId }: Props) {
             <FieldError error={e.maxCompanions} />
           </div>
         )}
-      </section>
+      </section>}
 
       <section className="space-y-3">
         <h3 className="text-lg font-semibold">Visibilidad e inscripciones</h3>
@@ -229,10 +262,14 @@ export function EventForm({ event, projects, defaultProjectId }: Props) {
           <input type="checkbox" name="isPublished" defaultChecked={event?.is_published ?? false} className="size-4" />
           Publicado (el enlace público es accesible)
         </label>
-        <label className="flex items-center gap-3 text-sm">
-          <input type="checkbox" name="registrationOpen" defaultChecked={event?.registration_open ?? true} className="size-4" />
-          Inscripciones abiertas
-        </label>
+        {accessMode === "CONFIRMACION" ? (
+          <label className="flex items-center gap-3 text-sm">
+            <input type="checkbox" name="registrationOpen" defaultChecked={event?.registration_open ?? true} className="size-4" />
+            Inscripciones abiertas
+          </label>
+        ) : (
+          <input type="hidden" name="registrationOpen" value={event?.registration_open === false ? "" : "on"} />
+        )}
       </section>
 
       <div className="flex items-center gap-4 border-t border-slate-100 pt-6">

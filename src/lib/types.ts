@@ -26,6 +26,8 @@ export interface EventRow {
   primary_color: string;
   companion_mode: CompanionMode;
   max_companions: number;
+  /** CONFIRMACION: portal de confirmación + acreditación · ASISTENCIA: solo acreditación contra la base */
+  access_mode: "CONFIRMACION" | "ASISTENCIA";
   project_id: string;
   timezone: string;
   is_published: boolean;

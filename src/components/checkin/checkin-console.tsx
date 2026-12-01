@@ -48,12 +48,14 @@ interface Props {
   initialDateId: string;
   /** Nombre de quien acredita (se muestra en el encabezado) */
   operator?: string | null;
+  /** Evento «solo asistencia»: no hay QR de entrada, se empieza por DNI o código */
+  attendanceOnly?: boolean;
 }
 
-export function CheckinConsole({ eventId, accessKey, eventName, timezone, dates, initialDateId, operator }: Props) {
+export function CheckinConsole({ eventId, accessKey, eventName, timezone, dates, initialDateId, operator, attendanceOnly }: Props) {
   const key = accessKey;
   const [dateId, setDateId] = useState(initialDateId);
-  const [mode, setMode] = useState<Mode>("scan"); // el escáner QR siempre es la primera opción
+  const [mode, setMode] = useState<Mode>(attendanceOnly ? "document" : "scan"); // con confirmación, el escáner QR es la primera opción
   const [result, setResult] = useState<LookupResult | null>(null);
   const [method, setMethod] = useState<Method>("DOCUMENTO");
   const [stats, setStats] = useState<DateStats | null>(null);
@@ -149,7 +151,13 @@ export function CheckinConsole({ eventId, accessKey, eventName, timezone, dates,
 
   const onPick = (p: CheckinPerson) => {
     setMethod("BUSQUEDA");
-    run(() => lookupRegistration({ eventId, key, eventDateId: dateId, registrationId: p.id, method: "BUSQUEDA" }));
+    run(() =>
+      lookupRegistration(
+        p.fromBase
+          ? { eventId, key, eventDateId: dateId, inviteeId: p.id, method: "BUSQUEDA" }
+          : { eventId, key, eventDateId: dateId, registrationId: p.id, method: "BUSQUEDA" },
+      ),
+    );
   };
 
   const onCheckIn = (holder: boolean, companionIds: string[]) => {
@@ -370,6 +378,7 @@ function ResultPanel({
         },
         CANCELLED: { icon: <Ban />, title: "Inscripción cancelada", subtitle: "No tiene acceso" },
         NOT_FOUND: { icon: <SearchX />, title: "No encontrado", subtitle: "No hay inscripción con ese QR, documento o código en este evento" },
+        FULL: { icon: <Ban />, title: "Aforo completo", subtitle: "Esta fecha ya llegó a su aforo máximo. Consulta con el coordinador." },
         NO_ACCESS: {
           icon: <ShieldOff />,
           title: "Sin acceso",
@@ -543,7 +552,7 @@ function SearchPanel({
     setLoading(true);
     const t = setTimeout(async () => {
       try {
-        const res = await searchRegistrations({ eventId, key: accessKey, q: term });
+        const res = await searchRegistrations({ eventId, key: accessKey, q: term, eventDateId: activeDateId || undefined });
         if (id === reqId.current) {
           setNoAccess(res === null);
           setItems(res ?? []);
@@ -560,7 +569,7 @@ function SearchPanel({
       clearTimeout(t);
       reqId.current++;
     };
-  }, [q, eventId, accessKey]);
+  }, [q, eventId, accessKey, activeDateId]);
 
   return (
     <div className="space-y-3">
