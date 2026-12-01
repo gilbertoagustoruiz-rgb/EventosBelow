@@ -22,8 +22,11 @@ type Row = {
   /** Fecha de asistencia tal como vino (dd/mm/aaaa) y la fecha del evento que le corresponde */
   dateText: string;
   dateId: string | null;
+  /** Observaciones de la fila (en «lista completa» se carga igual, con el ajuste indicado) */
   errors: string[];
   exists?: boolean;
+  /** Valores con los que se guarda al cargar la lista completa */
+  save: { skip?: boolean; name: string; documentType: string; document: string; code: string | null; email: string | null; phone: string | null; dateId: string | null };
 };
 
 /** Qué columna del Excel se usó para cada dato y cuáles se ignoraron. */
@@ -38,25 +41,32 @@ export type ImportResult = {
   imported: number;
   preview: Row[];
   columns?: ColumnReport;
+  /** Todas las filas con observaciones (para imprimir o descargar) */
+  issues?: Pick<Row, "line" | "name" | "documentType" | "document" | "code" | "email" | "phone" | "dateText" | "errors">[];
+  /** Filas que se cargan con la lista completa */
+  total?: number;
 };
 
 const empty = (message: string): ImportResult => ({ ok: false, message, valid: 0, invalid: 0, updates: 0, imported: 0, preview: [] });
 
 const FIELD_LABELS: Record<string, string> = {
-  name: "Nombre", document: "Documento", documentType: "Tipo de documento", code: "Código",
+  name: "Nombre", lastName1: "Apellido paterno", lastName2: "Apellido materno", lastNames: "Apellidos", document: "Documento", documentType: "Tipo de documento", code: "Código",
   email: "Correo", phone: "Celular", company: "Empresa", jobTitle: "Cargo", date: "Fecha de asistencia",
 };
 
 const MAX_ROWS = 5000;
 const MAX_BYTES = 5 * 1024 * 1024;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const PHONE = /^\+?[0-9\s-]{7,20}$/;
+const PHONE = /^\+?[0-9\s().-]{6,25}$/;
 
 /** Encabezados reconocidos. Se comparan en forma canónica (ver `canonical`). */
 const aliases: Record<string, string[]> = {
-  name: ["nombre", "nombres", "nombre completo", "nombres y apellidos", "apellidos y nombres", "asistente", "participante", "invitado", "full name", "name"],
+  name: ["nombre", "nombres", "nombre completo", "nombres y apellidos", "apellidos y nombres", "asistente", "participante", "invitado", "full name", "name", "first name"],
+  lastName1: ["apellido paterno", "primer apellido", "ap paterno", "paterno", "apellido", "last name"],
+  lastName2: ["apellido materno", "segundo apellido", "ap materno", "materno"],
+  lastNames: ["apellidos"],
   document: ["dni", "documento", "documento identidad", "doc", "cedula", "pasaporte", "ce", "document number"],
-  documentType: ["tipo documento", "tipo doc"],
+  documentType: ["tipo documento", "tipo doc", "tipo", "tipo identificacion", "documento tipo"],
   code: [
     "codigo", "codigo vendedor", "codigo empleado", "codigo asesor", "codigo trabajador", "codigo colaborador", "codigo rh",
     "cod", "cod vendedor", "cod empleado", "cod asesor", "cod rh", "vendedor", "id", "id rh", "id empleado", "id vendedor",
@@ -92,9 +102,11 @@ function cell(v: ExcelJS.CellValue): string {
   if (v instanceof Date) return isoDay(v);
   if (typeof v === "object") {
     if ("result" in v && v.result instanceof Date) return isoDay(v.result);
-    if ("text" in v) return String(v.text ?? "").trim();
+    // Hipervínculos: { text, hyperlink }; el texto a su vez puede ser texto enriquecido
+    if ("text" in v) return typeof v.text === "object" ? cell(v.text as ExcelJS.CellValue) : String(v.text ?? "").trim();
     if ("result" in v) return String(v.result ?? "").trim();
     if ("richText" in v) return v.richText.map((x) => x.text).join("").trim();
+    if ("hyperlink" in v) return String((v as { hyperlink: string }).hyperlink).replace(/^mailto:/i, "").trim();
     return "";
   }
   return String(v).trim();
@@ -119,7 +131,8 @@ function parseDay(raw: string): string | null {
 const showDay = (iso: string) => iso.split("-").reverse().join("/");
 
 const TYPE_ALIASES: Record<string, (typeof DOCUMENT_TYPES)[number]> = {
-  DNI: "DNI", CE: "CE", "CARNE": "CE", "CARNEEXTRANJERIA": "CE", PASAPORTE: "PASAPORTE", PAS: "PASAPORTE", CEDULA: "CEDULA",
+  DNI: "DNI", CE: "CE", CARNE: "CE", CARNET: "CE", CARNEEXTRANJERIA: "CE", CARNEDEEXTRANJERIA: "CE", CARNETDEEXTRANJERIA: "CE",
+  PASAPORTE: "PASAPORTE", PAS: "PASAPORTE", PASS: "PASAPORTE", PASSPORT: "PASAPORTE", CEDULA: "CEDULA", CI: "CEDULA",
 };
 
 async function parse(fd: FormData) {
@@ -146,8 +159,8 @@ async function parse(fd: FormData) {
     const ix = headers.findIndex((v, i) => i > 0 && options.has(canonical(cell(v))));
     if (ix > 0) mapping[key] = ix;
   }
-  if (!mapping.name || !mapping.document) {
-    throw Error("No se identificaron las columnas Nombre y Documento/DNI en la primera fila.");
+  if (!mapping.name && !mapping.lastName1 && !mapping.lastNames) {
+    throw Error("No se identificó la columna Nombre (o Nombres y Apellidos) en la primera fila.");
   }
   const usedIx = new Set(Object.values(mapping));
   const columns: ColumnReport = {
@@ -164,22 +177,31 @@ async function parse(fd: FormData) {
   for (const d of eventDates) dateByDay.set(d.event_day, [...(dateByDay.get(d.event_day) ?? []), d.id]);
 
   const rows: Row[] = [];
-  const seenDoc = new Set<string>();
+  const seenDoc = new Map<string, number>();
   const seenCode = new Set<string>();
   for (let i = 2; i <= sheet.rowCount; i++) {
     const row = sheet.getRow(i);
     const get = (key: string) => (mapping[key] ? cell(row.getCell(mapping[key]).value) : "");
-    const name = get("name").replace(/\s+/g, " ");
+    // Nombre: "Nombres Apellido paterno Apellido materno" cuando vienen en columnas separadas
+    const name = [get("name"), get("lastNames"), get("lastName1"), get("lastName2")].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
     let document = get("document").toUpperCase().replace(/[\s.-]/g, "");
     // DNI guardado como número en Excel pierde el cero inicial (04407269 → 4407269)
-    if (typeof row.getCell(mapping.document).value === "number" && /^\d{5,7}$/.test(document)) document = document.padStart(8, "0");
+    if (mapping.document && typeof row.getCell(mapping.document).value === "number" && /^\d{5,7}$/.test(document)) document = document.padStart(8, "0");
     if (!name && !document) continue;
 
+    // La columna «Tipo» puede no ser de documento (p. ej. «Titular», «Contratista»): si no es un tipo conocido, se deduce
     const rawType = get("documentType").toUpperCase().replace(/[^A-Z]/g, "");
-    const documentType = TYPE_ALIASES[rawType] ?? (rawType ? rawType : /^[0-9]{8}$/.test(document) ? "DNI" : "CE");
+    let documentType: string = TYPE_ALIASES[rawType] ?? "";
+    if (!documentType) {
+      // DNI sin el cero inicial (guardado como texto con 7 dígitos)
+      if (/^\d{5,7}$/.test(document)) document = document.padStart(8, "0");
+      documentType = /^\d{8}$/.test(document) ? "DNI" : "CE";
+    }
     const code = get("code").toUpperCase().replace(/\s+/g, "");
-    const email = get("email").toLowerCase();
-    const phone = get("phone");
+    const email = get("email").toLowerCase().replace(/^mailto:/, "");
+    // «N/A», «-», «0»… cuentan como sin celular
+    const phoneRaw = get("phone");
+    const phone = /[1-9]/.test(phoneRaw) ? phoneRaw : "";
     const dateRaw = get("date");
     const errors: string[] = [];
     let dateText = "";
@@ -196,27 +218,55 @@ async function parse(fd: FormData) {
       }
     }
 
-    if (name.length < 3) errors.push("Falta el nombre");
-    if (!(DOCUMENT_TYPES as readonly string[]).includes(documentType)) errors.push("Tipo de documento no válido");
-    else {
-      const issue = documentIssue(documentType as (typeof DOCUMENT_TYPES)[number], document);
-      if (issue) errors.push(issue);
-    }
-    if (code && !/^[A-Z0-9_-]{2,40}$/.test(code)) errors.push("Código no válido");
-    if (email && !EMAIL.test(email)) errors.push("Correo no válido");
-    if (phone && !PHONE.test(phone)) errors.push("Celular no válido");
+    // Valores con los que se guarda al cargar la lista completa (cada observación explica el ajuste)
+    const save: Row["save"] = {
+      name: name.length >= 2 ? name : `Sin nombre (${document || `fila ${i}`})`,
+      documentType,
+      document,
+      code: code || null,
+      email: email || null,
+      phone: phone ? phone.slice(0, 30) : null,
+      dateId,
+    };
+    if (dateRaw && !dateId) errors[errors.length - 1] += " (se carga sin fecha asignada)";
 
-    const unique = documentType + ":" + document;
-    if (seenDoc.has(unique)) errors.push("Documento repetido en el Excel");
-    seenDoc.add(unique);
-    if (code) {
-      if (seenCode.has(code)) errors.push("Código repetido en el Excel");
-      seenCode.add(code);
+    if (name.length < 2) errors.push("Falta el nombre (se carga como «Sin nombre»)");
+    if (!document) {
+      save.document = `SD-${String(i).padStart(4, "0")}`;
+      errors.push(`Sin documento (se carga como ${save.document}; no podrá confirmar con DNI)`);
+    } else {
+      const issue = documentIssue(documentType as (typeof DOCUMENT_TYPES)[number], document);
+      if (issue) errors.push(`${issue} (se carga tal cual)`);
+    }
+    if (code && !/^[A-Z0-9_-]{2,40}$/.test(code)) {
+      errors.push("Código no válido (se omite)");
+      save.code = null;
+    }
+    if (email && !EMAIL.test(email)) {
+      errors.push("Correo no válido (se omite)");
+      save.email = null;
+    }
+    if (phone && !PHONE.test(phone)) errors.push("Celular con formato no reconocido (se carga tal cual)");
+
+    if (document) {
+      const unique = save.documentType + ":" + document;
+      const first = seenDoc.get(unique);
+      if (first) {
+        errors.push(`Documento repetido en el Excel: se conserva la fila ${first} y esta no se carga`);
+        save.skip = true;
+      }
+      else seenDoc.set(unique, i);
+    }
+    if (save.code && !save.skip) {
+      if (seenCode.has(save.code)) {
+        errors.push("Código repetido en el Excel (se omite)");
+        save.code = null;
+      } else seenCode.add(save.code);
     }
 
     rows.push({
       line: i, name, documentType, document, code, email, phone,
-      company: get("company"), jobTitle: get("jobTitle"), dateText, dateId, errors,
+      company: get("company"), jobTitle: get("jobTitle"), dateText, dateId, errors, save,
     });
   }
   if (rows.length === 0) throw Error("El archivo no contiene registros.");
@@ -232,10 +282,13 @@ async function markExisting(eventId: string, rows: Row[]) {
   const byDoc = new Set(existing.map((r) => r.document_type + ":" + r.document_number));
   const codeOwner = new Map(existing.filter((r) => r.employee_code).map((r) => [r.employee_code!, r.document_type + ":" + r.document_number]));
   for (const r of rows) {
-    const key = r.documentType + ":" + r.document;
-    r.exists = byDoc.has(key);
-    const owner = r.code ? codeOwner.get(r.code) : undefined;
-    if (owner && owner !== key) r.errors.push("El código ya pertenece a otro invitado");
+    const key = r.save.documentType + ":" + r.save.document;
+    r.exists = !r.save.skip && byDoc.has(key);
+    const owner = r.save.code ? codeOwner.get(r.save.code) : undefined;
+    if (owner && owner !== r.save.documentType + ":" + r.save.document) {
+      r.errors.push("El código ya pertenece a otro invitado (se omite)");
+      r.save.code = null;
+    }
   }
 }
 
@@ -244,29 +297,66 @@ export async function previewImport(_: ImportResult, fd: FormData): Promise<Impo
     const { eventId, rows, columns } = await parse(fd);
     await markExisting(eventId, rows);
     const valid = rows.filter((r) => !r.errors.length);
-    const updates = valid.filter((r) => r.exists).length;
-    // Errores primero en la vista previa para que se vean sin desplazarse
+    const updates = rows.filter((r) => r.exists).length;
+    // Observaciones primero en la vista previa para que se vean sin desplazarse
     rows.sort((x, y) => Number(y.errors.length > 0) - Number(x.errors.length > 0) || x.line - y.line);
+    const issues = rows
+      .filter((r) => r.errors.length)
+      .sort((x, y) => x.line - y.line)
+      .map(({ line, name, documentType, document, code, email, phone, dateText, errors }) => ({ line, name, documentType, document, code, email, phone, dateText, errors }));
     return {
       ok: true,
-      message: "Vista previa lista. Confirma para cargar solo las filas válidas.",
+      message: issues.length
+        ? "Vista previa lista. Puedes cargar la lista completa (las observaciones se ajustan como se indica) o solo las filas sin observaciones."
+        : "Vista previa lista. Todas las filas están correctas.",
       valid: valid.length,
-      invalid: rows.length - valid.length,
+      invalid: issues.length,
       updates,
       imported: 0,
-      preview: rows.slice(0, 100),
+      preview: rows.slice(0, 200),
       columns,
+      issues,
+      total: rows.filter((r) => !r.save.skip).length,
     };
   } catch (e) {
     return empty(e instanceof Error ? e.message : "No se pudo leer el Excel.");
   }
 }
 
+/** Excel con las observaciones de la vista previa, con el logo y colores del evento. */
+export async function exportIssues(eventId: string, issues: NonNullable<ImportResult["issues"]>): Promise<string> {
+  const { event } = await requireEvent(eventId, "admin");
+  const { addBrandedSheet, loadLogo } = await import("@/lib/report-xlsx");
+  const wb = new ExcelJS.Workbook();
+  const brand = {
+    eventName: event.name, clientName: "",
+    color: /^#[0-9a-f]{6}$/i.test(event.primary_color) ? event.primary_color : "#0f172a",
+    logo: await loadLogo(event.logo_url),
+  };
+  addBrandedSheet(wb, brand, {
+    name: "Observaciones", title: "Observaciones de la carga", rows: issues.slice(0, MAX_ROWS),
+    columns: [
+      { header: "Fila del Excel", width: 9, value: (r) => r.line, align: "right" },
+      { header: "Nombre", width: 32, value: (r) => r.name },
+      { header: "Tipo doc.", width: 9, value: (r) => r.documentType },
+      { header: "N° documento", width: 15, value: (r) => r.document },
+      { header: "Código", width: 11, value: (r) => r.code },
+      { header: "Correo", width: 28, value: (r) => r.email },
+      { header: "Celular", width: 15, value: (r) => r.phone },
+      { header: "Fecha", width: 12, value: (r) => r.dateText },
+      { header: "Observaciones", width: 70, value: (r) => r.errors.join("; ") },
+    ],
+  }, `${issues.length} filas con observaciones · ${new Date().toLocaleString("es-PE", { timeZone: event.timezone })}`);
+  return Buffer.from(await wb.xlsx.writeBuffer()).toString("base64");
+}
+
 export async function commitImport(_: ImportResult, fd: FormData): Promise<ImportResult> {
   try {
     const { eventId, rows } = await parse(fd);
     await markExisting(eventId, rows);
-    const valid = rows.filter((r) => !r.errors.length);
+    const full = fd.get("mode") === "all";
+    const valid = full ? rows.filter((r) => !r.save.skip) : rows.filter((r) => !r.errors.length);
+    const repeated = rows.filter((r) => r.save.skip).length;
     let imported = 0;
     let updates = 0;
     let conflicts = 0;
@@ -288,7 +378,7 @@ export async function commitImport(_: ImportResult, fd: FormData): Promise<Impor
                company       = coalesce(excluded.company, invitees.company),
                job_title     = coalesce(excluded.job_title, invitees.job_title)
              returning (xmax = 0) as inserted`,
-            [eventId, r.documentType, r.document, r.code || null, r.name, r.email || null, r.phone || null, r.company || null, r.jobTitle || null, r.dateId],
+            [eventId, r.save.documentType, r.save.document, r.save.code, r.save.name, r.save.email, r.save.phone, r.company || null, r.jobTitle || null, r.save.dateId],
           );
           await client.query("release savepoint inv_row");
           if (res.rows[0].inserted) imported++;
@@ -308,6 +398,7 @@ export async function commitImport(_: ImportResult, fd: FormData): Promise<Impor
       ok: true,
       message:
         `Base cargada. Nuevos: ${imported}. Actualizados: ${updates}.` +
+        (full ? (repeated ? ` Repetidos en el Excel (no se cargan): ${repeated}.` : "") : ` Sin cargar por observaciones: ${rows.length - valid.length}.`) +
         (conflicts ? ` Omitidos por código duplicado: ${conflicts}.` : "") +
         " Los invitados ya pueden confirmar su asistencia con su DNI o código.",
       valid: imported + updates,

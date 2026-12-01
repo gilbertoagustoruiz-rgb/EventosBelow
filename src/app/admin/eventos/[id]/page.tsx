@@ -133,7 +133,7 @@ export default async function EventAdminPage({ params, searchParams }: Props) {
       <nav aria-label="Secciones del evento" className="flex flex-wrap gap-2">
         {[["fechas", "1. Fechas y cupos"], ["invitados", "2. Invitados"], ["personal", "3. Personal"], ["inscripciones", "4. Inscripciones"], ["configuracion", "5. Configuración"]].map(([anchor, label]) => <a key={anchor} href={`#${anchor}`} className="btn-ghost">{label}</a>)}
       </nav>
-      {(!dates.length || !event.is_published) && <aside className="rounded-2xl border border-indigo-100 bg-indigo-50 p-5 text-sm text-indigo-900"><h2 className="font-semibold">Prepara tu evento para recibir inscripciones</h2><ul className="mt-2 space-y-1"><li>{dates.length ? "✓ Ya agregaste las fechas." : "1. Agrega al menos una fecha con sus cupos."}</li><li>{inviteeCount?.n ? `✓ Base de invitados cargada (${inviteeCount.n}).` : "2. Carga la base de invitados: solo ellos podrán confirmar su asistencia."}</li><li>{event.is_published ? "✓ El evento está publicado." : "3. Activa «Publicado» en Configuración cuando esté listo."}</li><li>4. Comparte el enlace con tus invitados: confirman con su DNI o código de vendedor.</li></ul></aside>}
+      {(!dates.length || !event.is_published) && <aside className="rounded-2xl border border-indigo-100 bg-indigo-50 p-5 text-sm text-indigo-900"><h2 className="font-semibold">Prepara tu evento para recibir inscripciones</h2><ul className="mt-2 space-y-1"><li>{dates.length ? "✓ Ya agregaste las fechas." : "1. Agrega al menos una fecha con sus cupos."}</li><li>{inviteeCount?.n ? `✓ Base de invitados cargada (${inviteeCount.n}).` : "2. Carga la base de invitados: solo ellos podrán confirmar su asistencia."}</li><li>{event.is_published ? "✓ El evento está publicado." : "3. Activa «Publicado» en Configuración cuando esté listo."}</li><li>4. Comparte el enlace con tus invitados: confirman con su DNI o código.</li></ul></aside>}
 
       {/* Enlace público --------------------------------------------------------------- */}
       <div className="card flex flex-wrap items-center gap-3 p-4">
@@ -182,7 +182,7 @@ export default async function EventAdminPage({ params, searchParams }: Props) {
         <span className="grid size-10 place-items-center rounded-xl bg-slate-100"><Users className="size-5 text-slate-500" /></span>
         <div className="min-w-0 flex-1">
           <h2 className="text-lg font-semibold">Base de invitados <span className="font-normal text-slate-500">({inviteeCount?.n ?? 0})</span></h2>
-          <p className="text-sm text-slate-500">Solo las personas de la base pueden confirmar su asistencia, con su DNI o código de vendedor.</p>
+          <p className="text-sm text-slate-500">Solo las personas de la base pueden confirmar su asistencia, con su DNI o código.</p>
         </div>
         <Link href={`/admin/eventos/${event.id}/invitados`} className="btn-ghost">Ver invitados</Link>
         <Link href={`/admin/eventos/${event.id}/importar`} className="btn-brand"><FileSpreadsheet className="size-4" /> Cargar Excel</Link>

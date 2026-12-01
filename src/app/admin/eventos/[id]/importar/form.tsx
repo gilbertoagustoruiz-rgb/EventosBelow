@@ -2,8 +2,58 @@
 
 import { startTransition, useActionState, useState } from "react";
 import Link from "next/link";
-import { AlertCircle, CheckCircle2, FileSpreadsheet, Loader2, Upload, Users } from "lucide-react";
-import { commitImport, previewImport, type ImportResult } from "./actions";
+import { AlertCircle, CheckCircle2, Download, FileSpreadsheet, Loader2, Printer, Upload, Users } from "lucide-react";
+import { commitImport, exportIssues, previewImport, type ImportResult } from "./actions";
+
+type Issues = NonNullable<ImportResult["issues"]>;
+
+const esc = (v: unknown) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+
+/** Abre una ventana con la lista de observaciones lista para imprimir (o guardar como PDF). */
+function printIssues(issues: Issues, fileName: string) {
+  const w = window.open("", "_blank");
+  if (!w) return alert("Permite las ventanas emergentes para imprimir la lista.");
+  const rows = issues
+    .map((r) => `<tr><td>${r.line}</td><td>${esc(r.name)}</td><td>${esc(r.documentType)} ${esc(r.document)}</td><td>${esc(r.email)}</td><td>${esc(r.phone)}</td><td>${r.errors.map(esc).join("<br>")}</td></tr>`)
+    .join("");
+  w.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Observaciones de la carga</title>
+<style>body{font:12px system-ui,sans-serif;margin:24px;color:#0f172a}h1{font-size:18px;margin:0}p{color:#475569;margin:4px 0 16px}
+table{width:100%;border-collapse:collapse}th,td{border:1px solid #cbd5e1;padding:4px 6px;text-align:left;vertical-align:top}
+th{background:#f1f5f9}tr{page-break-inside:avoid}@page{size:A4 landscape;margin:12mm}</style></head><body>
+<h1>Observaciones de la carga</h1><p>${esc(fileName)} · ${issues.length} filas con observaciones · ${esc(new Date().toLocaleString("es-PE"))}</p>
+<table><thead><tr><th>Fila</th><th>Nombre</th><th>Documento</th><th>Correo</th><th>Celular</th><th>Observaciones</th></tr></thead><tbody>${rows}</tbody></table>
+<script>window.onload=()=>{window.print()}</script></body></html>`);
+  w.document.close();
+}
+
+function IssueButtons({ eventId, issues, fileName }: { eventId: string; issues: Issues; fileName: string }) {
+  const [busy, setBusy] = useState(false);
+  async function download() {
+    setBusy(true);
+    try {
+      const b64 = await exportIssues(eventId, issues);
+      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+      const a = Object.assign(document.createElement("a"), { href: url, download: `observaciones-${fileName.replace(/\.xlsx$/i, "")}.xlsx` });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch {
+      alert("No se pudo generar el Excel. Inténtalo otra vez.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="flex flex-wrap gap-2">
+      <button type="button" className="btn-ghost" onClick={() => printIssues(issues, fileName)}>
+        <Printer className="size-4" /> Imprimir observaciones
+      </button>
+      <button type="button" className="btn-ghost" disabled={busy} onClick={download}>
+        {busy ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />} Descargar Excel de observaciones
+      </button>
+    </div>
+  );
+}
 
 const initial: ImportResult = { ok: false, message: "", valid: 0, invalid: 0, updates: 0, imported: 0, preview: [] };
 
@@ -13,12 +63,14 @@ export function ImportForm({ eventId }: { eventId: string }) {
   const [file, setFile] = useState<File | null>(null);
   const [analyzed, setAnalyzed] = useState(false);
   const [committed, setCommitted] = useState(false);
+  const [mode, setMode] = useState<"all" | "valid">("all");
 
-  function submit(action: (fd: FormData) => void) {
+  function submit(action: (fd: FormData) => void, m?: "all" | "valid") {
     if (!file) return;
     const fd = new FormData();
     fd.set("eventId", eventId);
     fd.set("file", file);
+    if (m) fd.set("mode", m);
     startTransition(() => action(fd));
   }
 
@@ -35,10 +87,10 @@ export function ImportForm({ eventId }: { eventId: string }) {
       </label>
 
       <p className="text-sm text-slate-600">
-        La primera fila debe tener los encabezados. Obligatorios: <b>Nombre</b> y <b>DNI/Documento</b>. Opcionales:{" "}
-        <b>Código</b> (vendedor, Id RH…), <b>Fecha de asistencia</b>, Tipo de documento, Correo, Celular, Empresa y Cargo. Si el
-        documento ya está en la base, se actualizan sus datos. Con fecha de asistencia, el invitado solo confirma esa fecha;
-        sin correo, lo ingresará al confirmar.
+        La primera fila debe tener los encabezados. Se reconocen <b>Nombre</b> (o Nombres + Apellido paterno/materno),{" "}
+        <b>DNI/Documento</b>, <b>Código</b> (Id RH…), <b>Fecha de asistencia</b>, Tipo de documento, Correo, Celular, Empresa y
+        Cargo. Correo y celular son opcionales. Si el documento ya está en la base, se actualizan sus datos. Las filas con
+        observaciones se pueden cargar igual: verás cómo se ajusta cada una.
       </p>
 
       <button type="button" disabled={!file || previewPending} className="btn-dark" onClick={() => { setAnalyzed(true); setCommitted(false); submit(previewAction); }}>
@@ -68,11 +120,18 @@ export function ImportForm({ eventId }: { eventId: string }) {
                   )}
                 </div>
               )}
-              <div className="grid grid-cols-3 gap-3 text-center text-sm">
-                <Stat label="Nuevos" value={preview.valid - preview.updates} tone="text-emerald-700" />
+              <div className="grid grid-cols-2 gap-3 text-center text-sm sm:grid-cols-4">
+                <Stat label="A cargar" value={preview.total ?? 0} tone="text-slate-900" />
+                <Stat label="Nuevos" value={(preview.total ?? 0) - preview.updates} tone="text-emerald-700" />
                 <Stat label="Actualizan datos" value={preview.updates} tone="text-slate-600" />
-                <Stat label="Con errores" value={preview.invalid} tone="text-red-600" />
+                <Stat label="Con observaciones" value={preview.invalid} tone="text-amber-600" />
               </div>
+              {preview.issues && preview.issues.length > 0 && file && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3">
+                  <p className="text-sm text-amber-900"><b>{preview.issues.length}</b> filas con observaciones</p>
+                  <IssueButtons eventId={eventId} issues={preview.issues} fileName={file.name} />
+                </div>
+              )}
               <div className="max-h-80 overflow-auto rounded-xl border border-slate-200">
                 <table className="w-full text-left text-xs">
                   <thead className="sticky top-0 bg-slate-50 text-slate-500">
@@ -87,18 +146,23 @@ export function ImportForm({ eventId }: { eventId: string }) {
                         <td className="p-2">{r.code || "—"}</td>
                         <td className="p-2 whitespace-nowrap">{r.dateText || "—"}</td>
                         <td className="p-2">{r.email || "—"}</td>
-                        <td className={`p-2 ${r.errors.length ? "text-red-600" : "text-emerald-700"}`}>{r.errors.join("; ") || (r.exists ? "Actualiza" : "Nuevo")}</td>
+                        <td className={`p-2 ${r.errors.length ? "text-amber-700" : "text-emerald-700"}`}>{r.errors.join("; ") || (r.exists ? "Actualiza" : "Nuevo")}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-              {preview.valid > 0 && (
-                <div className="flex flex-wrap items-center gap-4">
-                  <button type="button" className="btn-brand" onClick={() => { setCommitted(true); submit(commitAction); }}>
+              {(preview.total ?? 0) > 0 && (
+                <div className="flex flex-wrap items-center gap-3">
+                  <button type="button" className="btn-brand" onClick={() => { setMode("all"); setCommitted(true); submit(commitAction, "all"); }}>
                     <Upload className="size-4" />
-                    {`Cargar ${preview.valid} ${preview.valid === 1 ? "invitado" : "invitados"}`}
+                    {preview.invalid > 0 ? `Cargar lista completa (${preview.total})` : `Cargar ${preview.total} ${preview.total === 1 ? "invitado" : "invitados"}`}
                   </button>
+                  {preview.invalid > 0 && preview.valid > 0 && (
+                    <button type="button" className="btn-ghost" onClick={() => { setMode("valid"); setCommitted(true); submit(commitAction, "valid"); }}>
+                      Cargar solo filas sin observaciones ({preview.valid})
+                    </button>
+                  )}
                 </div>
               )}
             </>
@@ -110,7 +174,7 @@ export function ImportForm({ eventId }: { eventId: string }) {
         <div role="status" className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-5 text-sm">
           <Loader2 className="size-5 shrink-0 animate-spin text-slate-500" />
           <div>
-            <p className="font-semibold">Cargando {preview.valid.toLocaleString("es-PE")} invitados…</p>
+            <p className="font-semibold">Cargando {(mode === "all" ? preview.total ?? 0 : preview.valid).toLocaleString("es-PE")} invitados…</p>
             <p className="text-slate-500">Puede tardar unos segundos. No cierres esta página.</p>
           </div>
         </div>
@@ -123,6 +187,9 @@ export function ImportForm({ eventId }: { eventId: string }) {
               <CheckCircle2 className="size-5" /> Base de invitados cargada
             </p>
             <p className="mt-1 text-sm text-emerald-800">{result.message}</p>
+            {preview.issues && preview.issues.length > 0 && file && (
+              <div className="mt-3"><IssueButtons eventId={eventId} issues={preview.issues} fileName={file.name} /></div>
+            )}
             <div className="mt-4 flex flex-wrap gap-2">
               <Link href={`/admin/eventos/${eventId}/invitados`} className="btn-brand"><Users className="size-4" /> Ver invitados</Link>
               <Link href={`/admin/eventos/${eventId}`} className="btn-ghost">Volver al evento</Link>
