@@ -31,10 +31,32 @@ type Props = {
 export default async function EventAdminPage({ params, searchParams }: Props) {
   const [{ id }, sp] = await Promise.all([params, searchParams]);
   const { event, viewer } = await requireEvent(id, "admin");
-  const sampleInvitee = await queryOne<{ extra: Record<string, string> }>(
-    "select extra from invitees where event_id = $1 and extra <> '{}'::jsonb order by created_at limit 1",
+  // Datos de la base elegibles para acreditación: campos que ya tiene la base + columnas extra del Excel
+  const BUILTIN = [
+    { key: "@code", label: "Código", col: "employee_code" },
+    { key: "@company", label: "Empresa", col: "company" },
+    { key: "@job_title", label: "Cargo", col: "job_title" },
+    { key: "@email", label: "Correo", col: "email" },
+    { key: "@phone", label: "Celular", col: "phone" },
+    { key: "@date", label: "Fecha asignada", col: "event_date_id" },
+  ];
+  const filled = await queryOne<Record<string, number>>(
+    `select ${BUILTIN.map((b) => `count(${b.col})::int as "${b.key}"`).join(", ")} from invitees where event_id = $1`,
     [id],
   );
+  const fieldOptions = [
+    ...BUILTIN.filter((b) => (filled?.[b.key] ?? 0) > 0 || event.checkin_fields?.includes(b.key)).map(({ key, label }) => ({ key, label })),
+    ...(event.import_columns ?? []).map((h) => ({ key: h, label: h })),
+  ];
+  const sampleInvitee = fieldOptions.length
+    ? await queryOne<{ sample: Record<string, string> }>(
+        `select (select json_object_agg(k, coalesce(invitee_field(i, k), '')) from unnest($2::text[]) k) as sample
+           from invitees i where i.event_id = $1
+          order by (i.extra <> '{}'::jsonb) desc, (i.company is not null) desc, i.created_at
+          limit 1`,
+        [id, fieldOptions.map((f) => f.key)],
+      )
+    : null;
   const page = Math.max(1, Number(sp.page) || 1);
   const fecha = sp.fecha && /^[0-9a-f-]{36}$/i.test(sp.fecha) ? sp.fecha : null;
   const q = sp.q?.trim() || null;
@@ -218,9 +240,9 @@ export default async function EventAdminPage({ params, searchParams }: Props) {
         </p>
         <CheckinFields
           eventId={event.id}
-          columns={event.import_columns ?? []}
+          options={fieldOptions}
           selected={event.checkin_fields ?? []}
-          sample={sampleInvitee?.extra ?? null}
+          sample={sampleInvitee?.sample ?? null}
         />
       </section>
 

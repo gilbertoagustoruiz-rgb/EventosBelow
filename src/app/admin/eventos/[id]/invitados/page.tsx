@@ -29,10 +29,10 @@ export default async function InviteesPage({
   );
   const rows = await query<{
     id: string; full_name: string; document_type: string; document_number: string; employee_code: string | null;
-    email: string | null; company: string | null; event_day: string | null; status: string | null; assigned_day: string | null;
+    email: string | null; phone: string | null; job_title: string | null; company: string | null; event_day: string | null; status: string | null; assigned_day: string | null;
     extra: Record<string, string>;
   }>(
-    `select i.id, i.full_name, i.document_type, i.document_number, i.employee_code, i.email, i.company, i.extra,
+    `select i.id, i.full_name, i.document_type, i.document_number, i.employee_code, i.email, i.phone, i.job_title, i.company, i.extra,
             d.event_day::text, r.status, ad.event_day::text as assigned_day
        from invitees i
        left join lateral (
@@ -137,7 +137,10 @@ export default async function InviteesPage({
                 <th className="p-3">Documento</th>
                 <th className="p-3">Código</th>
                 <th className="p-3">Fecha asignada</th>
+                <th className="p-3">Empresa</th>
+                <th className="p-3">Cargo</th>
                 <th className="p-3">Correo</th>
+                <th className="p-3">Celular</th>
                 <th className="p-3">Confirmación</th>
                 <th className="p-3" />
               </tr>
@@ -145,17 +148,20 @@ export default async function InviteesPage({
             <tbody>
               {rows.map((r) => (
                 <tr key={r.id} className="border-t border-slate-100">
-                  <td className="p-3 font-medium">{r.full_name}{r.company && <span className="block text-xs font-normal text-slate-500">{r.company}</span>}</td>
+                  <td className="p-3 font-medium">{r.full_name}</td>
                   <td className="p-3">{r.document_type} {r.document_number}</td>
                   <td className="p-3">{r.employee_code ?? "—"}</td>
                   <td className="p-3 whitespace-nowrap">{r.assigned_day ? formatDayShort(r.assigned_day) : <span className="text-slate-400">Libre</span>}</td>
-                  <td className="p-3">{r.email ?? <span className="text-slate-400">Sin correo</span>}</td>
+                  <td className="p-3">{r.company ?? <span className="text-slate-300">—</span>}</td>
+                  <td className="p-3">{r.job_title ?? <span className="text-slate-300">—</span>}</td>
+                  <td className="p-3">{r.email ?? <span className="text-slate-300">—</span>}</td>
+                  <td className="p-3 whitespace-nowrap">{r.phone ?? <span className="text-slate-300">—</span>}</td>
                   <td className="p-3">{confirmation(r)}</td>
                   <td className="p-3 text-right">{removeForm(r)}</td>
                 </tr>
               ))}
               {rows.length === 0 && (
-                <tr><td colSpan={7} className="p-8 text-center text-slate-500">{term ? "Sin resultados." : "Aún no hay invitados. Carga un Excel o agrégalos uno a uno."}</td></tr>
+                <tr><td colSpan={10} className="p-8 text-center text-slate-500">{term ? "Sin resultados." : "Aún no hay invitados. Carga un Excel o agrégalos uno a uno."}</td></tr>
               )}
             </tbody>
           </table>

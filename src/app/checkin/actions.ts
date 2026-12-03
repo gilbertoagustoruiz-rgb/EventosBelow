@@ -60,11 +60,11 @@ const SELECT = `
                      'documentNumber', c.document_number, 'checkedInAt', c.checked_in_at) order by c.position)
                      from companions c where c.registration_id = r.id), '[]') as companions,
          -- Datos de la base elegidos para acreditación, en el orden configurado
-         coalesce((select json_agg(json_build_object('label', f.h, 'value', i.extra ->> f.h) order by f.n)
+         coalesce((select json_agg(json_build_object('label', invitee_field_label(f.h), 'value', invitee_field(i, f.h)) order by f.n)
                      from events e
                      join invitees i on i.id = r.invitee_id
                      cross join unnest(e.checkin_fields) with ordinality as f(h, n)
-                    where e.id = r.event_id and coalesce(i.extra ->> f.h, '') <> ''), '[]') as details
+                    where e.id = r.event_id and coalesce(invitee_field(i, f.h), '') <> ''), '[]') as details
     from registrations r`;
 
 type Row = Pick<
@@ -310,9 +310,9 @@ export async function searchRegistrations(input: z.input<typeof searchSchema>): 
       details: { label: string; value: string }[];
     }>(
       `select i.id, i.full_name, i.document_type, i.document_number, i.employee_code, i.email, i.company, i.job_title, i.event_date_id,
-              coalesce((select json_agg(json_build_object('label', f.h, 'value', i.extra ->> f.h) order by f.n)
+              coalesce((select json_agg(json_build_object('label', invitee_field_label(f.h), 'value', invitee_field(i, f.h)) order by f.n)
                           from events e cross join unnest(e.checkin_fields) with ordinality as f(h, n)
-                         where e.id = i.event_id and coalesce(i.extra ->> f.h, '') <> ''), '[]') as details
+                         where e.id = i.event_id and coalesce(invitee_field(i, f.h), '') <> ''), '[]') as details
          from invitees i
         where i.event_id = $1
           and not exists (select 1 from registrations r where r.invitee_id = i.id)
