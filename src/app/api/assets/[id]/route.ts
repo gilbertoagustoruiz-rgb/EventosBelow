@@ -17,6 +17,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       "Content-Type": row.content_type,
       "Cache-Control": "public, max-age=31536000, immutable",
       "X-Content-Type-Options": "nosniff",
+      // Las presentaciones se descargan; imágenes y PDF se muestran
+      ...(row.content_type.startsWith("application/vnd.") ? { "Content-Disposition": 'attachment; filename="plano.pptx"' } : {}),
     },
   });
 }

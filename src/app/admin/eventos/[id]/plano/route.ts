@@ -50,13 +50,20 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
   try {
     const isPdf = new TextDecoder().decode(bytes.slice(0, 5)) === "%PDF-";
-    if (isPdf) {
+    // PowerPoint moderno (.pptx, .ppsx, .pptm…) es un ZIP; se guarda como presentación para descargarla
+    const isPptx = bytes[0] === 0x50 && bytes[1] === 0x4b && /\.(pptx|ppsx|pptm|ppsm|potx|potm)$/i.test(name);
+    if (isPdf || isPptx) {
       const preview = fd.get("preview");
       if (!(preview instanceof File) || preview.size === 0) {
-        return Response.json({ error: "No se pudo leer el PDF. Prueba con una imagen (JPG o PNG)." }, { status: 400 });
+        return Response.json({ error: `No se pudo leer el ${isPdf ? "PDF" : "PowerPoint"}. Prueba con una imagen (JPG o PNG).` }, { status: 400 });
       }
       const image = await toDisplayImage(new Uint8Array(await preview.arrayBuffer()));
-      const [imageUrl, pdfUrl] = await Promise.all([store(id, image, "image/webp", "webp"), store(id, bytes, "application/pdf", "pdf")]);
+      const [imageUrl, pdfUrl] = await Promise.all([
+        store(id, image, "image/webp", "webp"),
+        isPdf
+          ? store(id, bytes, "application/pdf", "pdf")
+          : store(id, bytes, "application/vnd.openxmlformats-officedocument.presentationml.presentation", "pptx"),
+      ]);
       await query("update events set seating_map_url = $2, seating_map_pdf_url = $3, seating_map_name = $4 where id = $1", [id, imageUrl, pdfUrl, name]);
     } else {
       let image: Uint8Array;

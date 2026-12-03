@@ -82,7 +82,7 @@ export function SeatingMapViewer({ imageUrl, pdfUrl, name, className, label = "P
             </div>
             {pdfUrl && (
               <a href={pdfUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-medium hover:bg-white/15">
-                <FileText className="size-4" /> Ver PDF
+                <FileText className="size-4" /> {/\.pdf$/i.test(name ?? "") || !name ? "Ver PDF" : "Descargar original"}
               </a>
             )}
             <button type="button" onClick={() => setOpen(false)} className="rounded-lg bg-white px-2.5 py-1.5 text-sm font-semibold text-slate-900" aria-label="Cerrar plano">
