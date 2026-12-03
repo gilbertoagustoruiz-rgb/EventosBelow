@@ -92,12 +92,12 @@ export function CheckinConsole({ eventId, accessKey, eventName, timezone, dates,
       window.scrollTo({ top: 0, behavior: "smooth" });
       feedback(r.state === "VALID" || r.justCheckedIn ? "ok" : "error");
       // Tras un ingreso exitoso volvemos solos a la cámara o al campo de documento
-      if (r.justCheckedIn && mode !== "search") {
+      if (r.justCheckedIn && mode !== "search" && !seatingMap) {
         resetTimer.current = setTimeout(() => setResult(null), AUTO_RESET_MS);
       }
       if (r.justCheckedIn) refreshStats();
     },
-    [mode, refreshStats],
+    [mode, refreshStats, seatingMap],
   );
 
   const run = useCallback(
@@ -184,13 +184,6 @@ export function CheckinConsole({ eventId, accessKey, eventName, timezone, dates,
               Acreditación{operator ? ` · ${operator}` : ""}
             </p>
             <h1 className="truncate text-lg font-semibold">{eventName}</h1>
-            {seatingMap && (
-              <SeatingMapViewer
-                {...seatingMap}
-                label="Ver plano de asientos"
-                className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-1 text-xs font-medium text-slate-100 hover:bg-white/15"
-              />
-            )}
           </div>
           {stats && (
             <div className="shrink-0 text-right">
@@ -276,6 +269,7 @@ export function CheckinConsole({ eventId, accessKey, eventName, timezone, dates,
             busy={busy}
             onCheckIn={onCheckIn}
             onClose={clearResult}
+            seatingMap={seatingMap}
           />
         )}
 
@@ -343,12 +337,14 @@ function ResultPanel({
   busy,
   onCheckIn,
   onClose,
+  seatingMap,
 }: {
   result: LookupResult;
   timezone: string;
   busy: boolean;
   onCheckIn: (holder: boolean, companionIds: string[]) => void;
   onClose: () => void;
+  seatingMap?: Props["seatingMap"];
 }) {
   const { state, person, justCheckedIn } = result;
   const ok = state === "VALID" || Boolean(justCheckedIn);
@@ -467,6 +463,24 @@ function ResultPanel({
             />
           ))}
         </ul>
+      )}
+
+      {/* Plano: aparece cuando el ingreso ya está confirmado, para indicarle a la persona dónde ubicarse */}
+      {seatingMap && (justCheckedIn || state === "ALREADY_IN") && (
+        <div className="space-y-2 bg-slate-950/25 px-4 pb-1 pt-3">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-sm font-semibold">Plano de asientos</p>
+            <SeatingMapViewer
+              {...seatingMap}
+              label="Ampliar"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-2.5 py-1 text-xs font-medium hover:bg-white/25"
+            />
+          </div>
+          <div className="max-h-[55vh] overflow-auto rounded-lg bg-white">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={seatingMap.imageUrl} alt="Plano de asientos" className="block h-auto w-full" />
+          </div>
+        </div>
       )}
 
       <div className="p-4">

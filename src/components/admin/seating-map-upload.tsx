@@ -4,37 +4,16 @@ import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, Trash2, Upload } from "lucide-react";
 import { SeatingMapViewer } from "@/components/seating-map-viewer";
-import { pptxToImage } from "./pptx-to-image";
+import { planKind, planToImage } from "./plan-render";
 
-const PPTX = /\.(pptx|ppsx|pptm|ppsm|potx|potm)$/i;
-const OLD_OFFICE = /\.(ppt|pps|pot|odp|key)$/i;
+const OLD_OFFICE = /\.(ppt|pps|pot|odp|key|doc|dot|odt|rtf)$/i;
+const KIND_NAME = { pdf: "PDF", pptx: "PowerPoint", docx: "Word" } as const;
 
 interface Props {
   eventId: string;
   imageUrl: string | null;
   pdfUrl: string | null;
   name: string | null;
-}
-
-/** Primera página del PDF como PNG (≈3000 px de ancho), generada en el navegador con pdf.js */
-async function pdfPreview(file: File): Promise<Blob> {
-  const pdfjs = await import("pdfjs-dist");
-  pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
-  const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
-  const page = await doc.getPage(1);
-  const base = page.getViewport({ scale: 1 });
-  const scale = Math.min(6, 3000 / Math.max(base.width, base.height));
-  const viewport = page.getViewport({ scale });
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.ceil(viewport.width);
-  canvas.height = Math.ceil(viewport.height);
-  const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  await page.render({ canvas, canvasContext: ctx, viewport }).promise;
-  const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/png"));
-  if (!blob) throw Error("preview");
-  return blob;
 }
 
 /** Subir, reemplazar o quitar el plano de asientos del evento. */
@@ -58,21 +37,18 @@ export function SeatingMapUpload({ eventId, imageUrl, pdfUrl, name }: Props) {
       const fd = new FormData();
       fd.set("file", file);
       if (OLD_OFFICE.test(file.name)) {
-        throw Error("Este formato de presentación es antiguo. Ábrelo en PowerPoint y guárdalo como .pptx o .pdf, y súbelo otra vez.");
+        throw Error("Este formato es antiguo. Ábrelo en PowerPoint o Word y guárdalo como .pptx, .docx o .pdf, y súbelo otra vez.");
       }
-      const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
-      if (isPdf) {
+      const kind = planKind(file.name, file.type);
+      if (kind) {
         try {
-          fd.set("preview", await pdfPreview(file), "preview.png");
-        } catch {
-          throw Error("No se pudo leer el PDF. Prueba con una imagen (JPG o PNG) del plano.");
-        }
-      } else if (PPTX.test(file.name)) {
-        try {
-          fd.set("preview", await pptxToImage(file), "preview.png");
+          // Todas las hojas se unen en una sola imagen
+          const { image, pages } = await planToImage(file, kind);
+          fd.set("preview", image, "preview.png");
+          fd.set("pages", String(pages));
         } catch (err) {
           console.error(err);
-          throw Error("No se pudo leer el PowerPoint. Guárdalo como PDF o imagen y súbelo otra vez.");
+          throw Error(`No se pudo leer el ${KIND_NAME[kind]}. Guárdalo como PDF o imagen y súbelo otra vez.`);
         }
       }
       await send(fd);
@@ -124,11 +100,11 @@ export function SeatingMapUpload({ eventId, imageUrl, pdfUrl, name }: Props) {
           ref={input}
           type="file"
           hidden
-          accept="image/*,application/pdf,.pdf,.pptx,.ppsx,.pptm,.ppsm,.potx,.potm,.ppt,.pps,.pot,.odp,.png,.jpg,.jpeg,.webp,.gif,.tif,.tiff,.svg,.heic,.heif"
+          accept="image/*,application/pdf,.pdf,.docx,.docm,.dotx,.doc,.pptx,.ppsx,.pptm,.ppsm,.potx,.potm,.ppt,.pps,.pot,.odp,.png,.jpg,.jpeg,.webp,.gif,.tif,.tiff,.svg,.heic,.heif"
           onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])}
         />
       </div>
-      {imageUrl && name && <p className="text-xs text-slate-500">Archivo: {name}{pdfUrl ? (/\.pdf$/i.test(name) ? " · se muestra la primera página; el PDF completo se abre con «Ver PDF»" : " · se muestra la primera diapositiva; la presentación se descarga con «Descargar original»") : ""}</p>}
+      {imageUrl && name && <p className="text-xs text-slate-500">Archivo: {name}{pdfUrl ? " · todas las hojas se muestran juntas en un solo plano; el archivo original se abre con el botón del visor" : ""}</p>}
       {error && <p className="text-sm text-red-600">{error}</p>}
     </div>
   );

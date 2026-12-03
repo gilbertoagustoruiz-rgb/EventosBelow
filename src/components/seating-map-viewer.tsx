@@ -105,7 +105,7 @@ export function SeatingMapViewer({ imageUrl, pdfUrl, name, className, label = "P
             onPointerUp={() => (drag.current = null)}
             onPointerLeave={() => (drag.current = null)}
           >
-            <div className="flex min-h-full items-center justify-center p-2 sm:p-4" style={{ width: `${zoom * 100}%` }}>
+            <div className="flex min-h-full items-start justify-center p-2 sm:p-4" style={{ width: `${zoom * 100}%` }}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={imageUrl}
@@ -113,7 +113,7 @@ export function SeatingMapViewer({ imageUrl, pdfUrl, name, className, label = "P
                 draggable={false}
                 onDoubleClick={() => changeZoom(zoom > 1 ? 1 : 2)}
                 className="select-none rounded bg-white"
-                style={zoom > 1 ? { width: "100%", height: "auto", maxWidth: "none" } : { maxWidth: "100%", maxHeight: "calc(100dvh - 5rem)", objectFit: "contain" }}
+                style={zoom > 1 ? { width: "100%", height: "auto", maxWidth: "none" } : { width: "100%", maxWidth: 1400, height: "auto" }}
               />
             </div>
           </div>

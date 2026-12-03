@@ -227,7 +227,7 @@ export default async function EventAdminPage({ params, searchParams }: Props) {
       <section id="plano" className="card p-4 sm:p-6">
         <h2 className="text-lg font-semibold">Plano de asientos <span className="text-sm font-normal text-slate-400">(opcional)</span></h2>
         <p className="mb-4 mt-1 text-sm text-slate-500">
-          Imagen, PDF o PowerPoint con la distribución del salón. El personal lo verá en la pantalla de acreditación.
+          Imagen, PDF, PowerPoint o Word con la distribución del salón (si tiene varias hojas, se unen en un solo plano). El personal lo verá al confirmar cada ingreso.
         </p>
         <SeatingMapUpload eventId={event.id} imageUrl={event.seating_map_url} pdfUrl={event.seating_map_pdf_url} name={event.seating_map_name} />
       </section>
