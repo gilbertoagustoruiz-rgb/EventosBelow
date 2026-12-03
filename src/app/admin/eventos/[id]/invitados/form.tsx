@@ -32,7 +32,7 @@ export function InviteeForm({ eventId }: { eventId: string }) {
           </select>
         </div>
         {input("documentNumber", "Número de documento", { autoComplete: "off" })}
-        {input("employeeCode", "Código de vendedor (opcional)", { autoComplete: "off" })}
+        {input("employeeCode", "Código (opcional)", { autoComplete: "off" })}
         {input("email", "Correo (opcional)", { type: "email" })}
         {input("phone", "Celular (opcional)", { type: "tel" })}
         {input("company", "Empresa (opcional)")}

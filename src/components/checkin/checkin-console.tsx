@@ -434,6 +434,18 @@ function ResultPanel({
             checked={holder}
             onToggle={() => setHolder((v) => !v)}
           />
+          {person.details && person.details.length > 0 && (
+            <li>
+              <dl className="grid grid-cols-2 gap-2 rounded-xl bg-white/10 p-3">
+                {person.details.map((d) => (
+                  <div key={d.label} className={`min-w-0 ${d.value.length > 22 ? "col-span-2" : ""}`}>
+                    <dt className="truncate text-[11px] uppercase tracking-wide text-white/60">{d.label}</dt>
+                    <dd className="break-words text-base font-semibold leading-snug">{d.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </li>
+          )}
           {person.companions.map((c, i) => (
             <PersonRow
               key={c.id}

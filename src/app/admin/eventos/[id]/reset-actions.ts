@@ -27,6 +27,7 @@ export async function resetEvent(_: FormState, fd: FormData): Promise<FormState>
     const regs = await client.query("delete from registrations where event_id = $1", [eventId]); // acompañantes en cascada
     await client.query("update event_dates set registered_count = 0 where event_id = $1", [eventId]);
     const inv = scope === "todo" ? await client.query("delete from invitees where event_id = $1", [eventId]) : null;
+    if (scope === "todo") await client.query("update events set import_columns = '{}' where id = $1", [eventId]);
     return { log: log.rowCount ?? 0, regs: regs.rowCount ?? 0, inv: inv?.rowCount ?? 0 };
   });
 

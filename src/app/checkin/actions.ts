@@ -38,6 +38,8 @@ export interface CheckinPerson {
   status: Registration["status"];
   /** Invitado de la base aún sin inscripción (evento «solo asistencia»): se inscribe al verificarlo */
   fromBase?: boolean;
+  /** Datos de la base de invitados elegidos para mostrarse al acreditar */
+  details?: { label: string; value: string }[];
 }
 
 export interface LookupResult {
@@ -56,7 +58,13 @@ const SELECT = `
          coalesce((select json_agg(json_build_object(
                      'id', c.id, 'fullName', c.full_name, 'documentType', c.document_type,
                      'documentNumber', c.document_number, 'checkedInAt', c.checked_in_at) order by c.position)
-                     from companions c where c.registration_id = r.id), '[]') as companions
+                     from companions c where c.registration_id = r.id), '[]') as companions,
+         -- Datos de la base elegidos para acreditación, en el orden configurado
+         coalesce((select json_agg(json_build_object('label', f.h, 'value', i.extra ->> f.h) order by f.n)
+                     from events e
+                     join invitees i on i.id = r.invitee_id
+                     cross join unnest(e.checkin_fields) with ordinality as f(h, n)
+                    where e.id = r.event_id and coalesce(i.extra ->> f.h, '') <> ''), '[]') as details
     from registrations r`;
 
 type Row = Pick<
@@ -72,7 +80,7 @@ type Row = Pick<
   | "job_title"
   | "holder_checked_in_at"
   | "status"
-> & { companions: CheckinCompanion[] };
+> & { companions: CheckinCompanion[]; details: { label: string; value: string }[] };
 
 function toPerson(r: Row): CheckinPerson {
   return {
@@ -91,6 +99,7 @@ function toPerson(r: Row): CheckinPerson {
     })),
     eventDateId: r.event_date_id,
     status: r.status,
+    details: r.details,
   };
 }
 
@@ -298,8 +307,12 @@ export async function searchRegistrations(input: z.input<typeof searchSchema>): 
     const base = await query<{
       id: string; full_name: string; document_type: string; document_number: string; employee_code: string | null;
       email: string | null; company: string | null; job_title: string | null; event_date_id: string | null;
+      details: { label: string; value: string }[];
     }>(
-      `select i.id, i.full_name, i.document_type, i.document_number, i.employee_code, i.email, i.company, i.job_title, i.event_date_id
+      `select i.id, i.full_name, i.document_type, i.document_number, i.employee_code, i.email, i.company, i.job_title, i.event_date_id,
+              coalesce((select json_agg(json_build_object('label', f.h, 'value', i.extra ->> f.h) order by f.n)
+                          from events e cross join unnest(e.checkin_fields) with ordinality as f(h, n)
+                         where e.id = i.event_id and coalesce(i.extra ->> f.h, '') <> ''), '[]') as details
          from invitees i
         where i.event_id = $1
           and not exists (select 1 from registrations r where r.invitee_id = i.id)
@@ -314,7 +327,7 @@ export async function searchRegistrations(input: z.input<typeof searchSchema>): 
         id: i.id, fullName: i.full_name, documentType: i.document_type, documentNumber: i.document_number,
         employeeCode: i.employee_code, email: i.email, company: i.company, jobTitle: i.job_title,
         holderCheckedInAt: null, companions: [], eventDateId: i.event_date_id ?? eventDateId ?? "",
-        status: "REGISTRADO", fromBase: true,
+        status: "REGISTRADO", fromBase: true, details: i.details,
       });
     }
     people.sort((a, b) => a.fullName.localeCompare(b.fullName, "es"));

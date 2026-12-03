@@ -25,6 +25,8 @@ type Row = {
   /** Observaciones de la fila (en «lista completa» se carga igual, con el ajuste indicado) */
   errors: string[];
   exists?: boolean;
+  /** Todas las columnas del Excel tal como venían ({ encabezado: valor }) */
+  extra: Record<string, string>;
   /** Valores con los que se guarda al cargar la lista completa */
   save: { skip?: boolean; name: string; documentType: string; document: string; code: string | null; email: string | null; phone: string | null; dateId: string | null };
 };
@@ -162,6 +164,16 @@ async function parse(fd: FormData) {
   if (!mapping.name && !mapping.lastName1 && !mapping.lastNames) {
     throw Error("No se identificó la columna Nombre (o Nombres y Apellidos) en la primera fila.");
   }
+  // Encabezados únicos (un «Cargo» repetido pasa a «Cargo (2)»), para guardar todas las columnas
+  const headerNames: { ix: number; name: string }[] = [];
+  const seenHeader = new Map<string, number>();
+  headers.forEach((h, ix) => {
+    const base = ix > 0 ? cell(h).replace(/\s+/g, " ") : "";
+    if (!base) return;
+    const n = (seenHeader.get(base.toLowerCase()) ?? 0) + 1;
+    seenHeader.set(base.toLowerCase(), n);
+    headerNames.push({ ix, name: n > 1 ? `${base} (${n})` : base });
+  });
   const usedIx = new Set(Object.values(mapping));
   const columns: ColumnReport = {
     used: Object.entries(mapping).map(([field, ix]) => ({ field: FIELD_LABELS[field] ?? field, header: cell(headers[ix]) })),
@@ -264,13 +276,21 @@ async function parse(fd: FormData) {
       } else seenCode.add(save.code);
     }
 
+    const extra: Record<string, string> = {};
+    for (const h of headerNames) {
+      const v = row.getCell(h.ix).value;
+      const text = v instanceof Date ? v.toISOString().slice(0, 10).split("-").reverse().join("/") : cell(v);
+      if (text) extra[h.name] = text.slice(0, 500);
+    }
+
     rows.push({
+      extra,
       line: i, name, documentType, document, code, email, phone,
       company: get("company"), jobTitle: get("jobTitle"), dateText, dateId, errors, save,
     });
   }
   if (rows.length === 0) throw Error("El archivo no contiene registros.");
-  return { eventId, rows, columns };
+  return { eventId, rows, columns, headers: headerNames.map((h) => h.name) };
 }
 
 /** Marca filas que actualizan invitados existentes y códigos que ya usa otra persona. */
@@ -352,7 +372,7 @@ export async function exportIssues(eventId: string, issues: NonNullable<ImportRe
 
 export async function commitImport(_: ImportResult, fd: FormData): Promise<ImportResult> {
   try {
-    const { eventId, rows } = await parse(fd);
+    const { eventId, rows, headers } = await parse(fd);
     await markExisting(eventId, rows);
     const full = fd.get("mode") === "all";
     const valid = full ? rows.filter((r) => !r.save.skip) : rows.filter((r) => !r.errors.length);
@@ -367,9 +387,10 @@ export async function commitImport(_: ImportResult, fd: FormData): Promise<Impor
         await client.query("savepoint inv_row");
         try {
           const res = await client.query<{ inserted: boolean }>(
-            `insert into invitees (event_id, document_type, document_number, employee_code, full_name, email, phone, company, job_title, event_date_id)
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            `insert into invitees (event_id, document_type, document_number, employee_code, full_name, email, phone, company, job_title, event_date_id, extra)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
              on conflict (event_id, document_type, document_number) do update set
+               extra         = invitees.extra || excluded.extra,
                event_date_id = coalesce(excluded.event_date_id, invitees.event_date_id),
                employee_code = coalesce(excluded.employee_code, invitees.employee_code),
                full_name     = excluded.full_name,
@@ -378,7 +399,7 @@ export async function commitImport(_: ImportResult, fd: FormData): Promise<Impor
                company       = coalesce(excluded.company, invitees.company),
                job_title     = coalesce(excluded.job_title, invitees.job_title)
              returning (xmax = 0) as inserted`,
-            [eventId, r.save.documentType, r.save.document, r.save.code, r.save.name, r.save.email, r.save.phone, r.company || null, r.jobTitle || null, r.save.dateId],
+            [eventId, r.save.documentType, r.save.document, r.save.code, r.save.name, r.save.email, r.save.phone, r.company || null, r.jobTitle || null, r.save.dateId, JSON.stringify(r.extra)],
           );
           await client.query("release savepoint inv_row");
           if (res.rows[0].inserted) imported++;
@@ -392,6 +413,17 @@ export async function commitImport(_: ImportResult, fd: FormData): Promise<Impor
       }
     });
 
+    // Encabezados disponibles: los de esta carga primero, luego los de cargas anteriores
+    await query(
+      `update events set import_columns = array(
+         select h from (
+           select h, 0 as g, n from unnest($2::text[]) with ordinality as a(h, n)
+           union all
+           select h, 1, n from unnest(import_columns) with ordinality as b(h, n) where h <> all ($2::text[])
+         ) x order by g, n
+       ) where id = $1`,
+      [eventId, headers],
+    );
     revalidatePath("/admin/eventos/" + eventId);
     revalidatePath("/admin/eventos/" + eventId + "/invitados");
     return {

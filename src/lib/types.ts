@@ -27,6 +27,9 @@ export interface EventRow {
   seating_map_url: string | null;
   seating_map_pdf_url: string | null;
   seating_map_name: string | null;
+  /** Encabezados del Excel de invitados y los elegidos para mostrarse al acreditar */
+  import_columns: string[];
+  checkin_fields: string[];
   primary_color: string;
   companion_mode: CompanionMode;
   max_companions: number;

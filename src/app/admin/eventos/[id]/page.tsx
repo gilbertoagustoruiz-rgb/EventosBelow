@@ -17,6 +17,7 @@ import { ConfirmButton, CopyButton } from "@/components/admin/ui";
 import { cancelRegistration, regenerateCheckinKey } from "@/app/admin/actions";
 import type { EventDate, Registration } from "@/lib/types";
 import { SeatingMapUpload } from "@/components/admin/seating-map-upload";
+import { CheckinFields } from "@/components/admin/checkin-fields";
 
 export const dynamic = "force-dynamic";
 
@@ -30,6 +31,10 @@ type Props = {
 export default async function EventAdminPage({ params, searchParams }: Props) {
   const [{ id }, sp] = await Promise.all([params, searchParams]);
   const { event, viewer } = await requireEvent(id, "admin");
+  const sampleInvitee = await queryOne<{ extra: Record<string, string> }>(
+    "select extra from invitees where event_id = $1 and extra <> '{}'::jsonb order by created_at limit 1",
+    [id],
+  );
   const page = Math.max(1, Number(sp.page) || 1);
   const fecha = sp.fecha && /^[0-9a-f-]{36}$/i.test(sp.fecha) ? sp.fecha : null;
   const q = sp.q?.trim() || null;
@@ -203,6 +208,20 @@ export default async function EventAdminPage({ params, searchParams }: Props) {
           Imagen o PDF con la distribución del salón. El personal lo verá en la pantalla de acreditación.
         </p>
         <SeatingMapUpload eventId={event.id} imageUrl={event.seating_map_url} pdfUrl={event.seating_map_pdf_url} name={event.seating_map_name} />
+      </section>
+
+      {/* Datos en acreditación ----------------------------------------------------- */}
+      <section id="datos-acreditacion" className="card p-4 sm:p-6">
+        <h2 className="text-lg font-semibold">Datos a mostrar en acreditación</h2>
+        <p className="mb-4 mt-1 text-sm text-slate-500">
+          Elige qué columnas de la base de invitados verá el personal al verificar a cada persona (por ejemplo, mesa, área o cargo).
+        </p>
+        <CheckinFields
+          eventId={event.id}
+          columns={event.import_columns ?? []}
+          selected={event.checkin_fields ?? []}
+          sample={sampleInvitee?.extra ?? null}
+        />
       </section>
 
       <EventStaff eventId={event.id} staff={staff} candidates={candidates} canManageSupervisors />
