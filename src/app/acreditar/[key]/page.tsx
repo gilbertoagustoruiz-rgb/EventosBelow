@@ -42,6 +42,7 @@ export default async function KeyCheckinPage({ params }: { params: Promise<{ key
         dates={dates}
         initialDateId={initial.id}
         attendanceOnly={event.access_mode === "ASISTENCIA"}
+        seatingMap={event.seating_map_url ? { imageUrl: event.seating_map_url, pdfUrl: event.seating_map_pdf_url, name: event.seating_map_name } : null}
       />
     </div>
   );

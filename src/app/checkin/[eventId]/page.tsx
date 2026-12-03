@@ -39,6 +39,7 @@ export default async function CheckinPage({ params }: { params: Promise<{ eventI
         dates={dates}
         initialDateId={initial.id}
         attendanceOnly={event.access_mode === "ASISTENCIA"}
+        seatingMap={event.seating_map_url ? { imageUrl: event.seating_map_url, pdfUrl: event.seating_map_pdf_url, name: event.seating_map_name } : null}
         operator={viewer.fullName ?? viewer.email ?? viewer.username}
       />
     </div>

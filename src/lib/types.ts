@@ -23,6 +23,10 @@ export interface EventRow {
   description: string | null;
   venue: string | null;
   logo_url: string | null;
+  /** Plano de asientos (imagen) y su PDF original, opcionales */
+  seating_map_url: string | null;
+  seating_map_pdf_url: string | null;
+  seating_map_name: string | null;
   primary_color: string;
   companion_mode: CompanionMode;
   max_companions: number;

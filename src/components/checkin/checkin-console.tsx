@@ -1,5 +1,6 @@
 "use client";
 
+import { SeatingMapViewer } from "@/components/seating-map-viewer";
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import {
   AlertTriangle,
@@ -50,9 +51,11 @@ interface Props {
   operator?: string | null;
   /** Evento «solo asistencia»: no hay QR de entrada, se empieza por DNI o código */
   attendanceOnly?: boolean;
+  /** Plano de asientos del evento (opcional) */
+  seatingMap?: { imageUrl: string; pdfUrl: string | null; name: string | null } | null;
 }
 
-export function CheckinConsole({ eventId, accessKey, eventName, timezone, dates, initialDateId, operator, attendanceOnly }: Props) {
+export function CheckinConsole({ eventId, accessKey, eventName, timezone, dates, initialDateId, operator, attendanceOnly, seatingMap }: Props) {
   const key = accessKey;
   const [dateId, setDateId] = useState(initialDateId);
   const [mode, setMode] = useState<Mode>(attendanceOnly ? "document" : "scan"); // con confirmación, el escáner QR es la primera opción
@@ -181,6 +184,13 @@ export function CheckinConsole({ eventId, accessKey, eventName, timezone, dates,
               Acreditación{operator ? ` · ${operator}` : ""}
             </p>
             <h1 className="truncate text-lg font-semibold">{eventName}</h1>
+            {seatingMap && (
+              <SeatingMapViewer
+                {...seatingMap}
+                label="Ver plano de asientos"
+                className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-1 text-xs font-medium text-slate-100 hover:bg-white/15"
+              />
+            )}
           </div>
           {stats && (
             <div className="shrink-0 text-right">

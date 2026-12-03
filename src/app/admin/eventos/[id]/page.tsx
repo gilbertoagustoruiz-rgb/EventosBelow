@@ -16,6 +16,7 @@ import { DatesManager } from "@/components/admin/dates-manager";
 import { ConfirmButton, CopyButton } from "@/components/admin/ui";
 import { cancelRegistration, regenerateCheckinKey } from "@/app/admin/actions";
 import type { EventDate, Registration } from "@/lib/types";
+import { SeatingMapUpload } from "@/components/admin/seating-map-upload";
 
 export const dynamic = "force-dynamic";
 
@@ -193,6 +194,15 @@ export default async function EventAdminPage({ params, searchParams }: Props) {
         </div>
         <Link href={`/admin/eventos/${event.id}/invitados`} className="btn-ghost">Ver invitados</Link>
         <Link href={`/admin/eventos/${event.id}/importar`} className="btn-brand"><FileSpreadsheet className="size-4" /> Cargar Excel</Link>
+      </section>
+
+      {/* Plano de asientos ----------------------------------------------------------- */}
+      <section id="plano" className="card p-4 sm:p-6">
+        <h2 className="text-lg font-semibold">Plano de asientos <span className="text-sm font-normal text-slate-400">(opcional)</span></h2>
+        <p className="mb-4 mt-1 text-sm text-slate-500">
+          Imagen o PDF con la distribución del salón. El personal lo verá en la pantalla de acreditación.
+        </p>
+        <SeatingMapUpload eventId={event.id} imageUrl={event.seating_map_url} pdfUrl={event.seating_map_pdf_url} name={event.seating_map_name} />
       </section>
 
       <EventStaff eventId={event.id} staff={staff} candidates={candidates} canManageSupervisors />
