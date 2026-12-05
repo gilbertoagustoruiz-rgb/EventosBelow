@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, Loader2, UserPlus, X } from "lucide-react";
 import { addCompanion, removeCompanion } from "@/app/evento/[slug]/ticket/[token]/actions";
+import { companionNameKey } from "@/lib/import-confirmation";
 import { DOCUMENT_LABELS, DOCUMENT_TYPES } from "@/lib/validation";
 import type { DocumentType } from "@/lib/types";
 
@@ -15,11 +16,13 @@ export function CompanionManager({
   companions,
   max,
   required,
+  allowedNames,
 }: {
   token: string;
   companions: Companion[];
   max: number;
   required: boolean;
+  allowedNames: string[] | null;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -29,7 +32,9 @@ export function CompanionManager({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
-  const canAdd = companions.length < max;
+  const existing = new Set(companions.map((c) => companionNameKey(c.fullName)));
+  const available = allowedNames?.filter((option) => !existing.has(companionNameKey(option)));
+  const canAdd = companions.length < max && (available?.length ?? 1) > 0;
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -61,7 +66,7 @@ export function CompanionManager({
         <UserPlus className="size-5 text-brand" /> ¿Vienes con un acompañante?
       </h2>
       <p className="mt-1 text-sm text-slate-600">
-        Puedes registrar {max === 1 ? "1 acompañante" : `hasta ${max} acompañantes`} con su nombre y documento.
+        {allowedNames ? "Solo puedes registrar a las personas de tu invitación." : `Puedes registrar hasta ${max} acompañantes con su nombre y documento.`}
         {required && " Este evento requiere al menos uno."}
       </p>
 
@@ -96,13 +101,18 @@ export function CompanionManager({
           <UserPlus className="size-4" /> Agregar acompañante
         </button>
       )}
-      {!canAdd && <p className="mt-4 text-xs text-slate-500">Ya registraste el máximo de acompañantes.</p>}
+      {!canAdd && <p className="mt-4 text-xs text-slate-500">{available?.length === 0 ? "No quedan acompañantes disponibles en tu invitación." : "Ya registraste el máximo de acompañantes."}</p>}
 
       {open && (
         <form onSubmit={submit} noValidate className="mt-4 space-y-3 rounded-xl bg-slate-50 p-4">
           <div>
             <label className="label" htmlFor="cm-name">Nombre completo del acompañante</label>
-            <input id="cm-name" className="input" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" autoFocus />
+            {available ? (
+              <select id="cm-name" className="input" value={name} onChange={(e) => setName(e.target.value)} autoFocus>
+                <option value="">Selecciona un acompañante</option>
+                {available.map((option) => <option key={option} value={option}>{option}</option>)}
+              </select>
+            ) : <input id="cm-name" className="input" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" autoFocus />}
             {errors.fullName && <p className="mt-1 text-sm text-red-600">{errors.fullName}</p>}
           </div>
           <div className="grid grid-cols-5 gap-3">

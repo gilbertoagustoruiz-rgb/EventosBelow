@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { CheckCircle2, Mail } from "lucide-react";
+import { importedCompanionNames, limitsCompanionsToBase } from "@/lib/import-confirmation";
 import { queryOne } from "@/lib/db";
 import type { DocumentType, RegistrationStatus } from "@/lib/types";
 import { brandStyle } from "@/lib/format";
@@ -42,9 +43,11 @@ export default async function TicketPage({ params, searchParams }: Props) {
     companion_mode: string;
     max_companions: number;
     can_change: boolean;
+    import_columns: string[];
+    extra: Record<string, string>;
   }>(
     `select r.token, r.status, r.full_name, r.email, r.document_type, r.document_number, r.company,
-            r.holder_checked_in_at,
+            r.holder_checked_in_at, e.import_columns, coalesce(i.extra, '{}'::jsonb) as extra,
             coalesce((select json_agg(json_build_object('id', c.id, 'full_name', c.full_name, 'document_type', c.document_type, 'document_number', c.document_number, 'checked_in', c.checked_in_at is not null) order by c.position)
                         from companions c where c.registration_id = r.id), '[]') as companions,
             e.slug, e.name, e.venue, e.logo_url, e.primary_color,
@@ -55,6 +58,8 @@ export default async function TicketPage({ params, searchParams }: Props) {
        from registrations r
        join events e on e.id = r.event_id
        join event_dates d on d.id = r.event_date_id
+       left join invitees i on i.event_id = r.event_id
+         and i.document_type = r.document_type and i.document_number = r.document_number
       where r.token = $1 and e.slug = $2`,
     [token, slug],
   );
@@ -103,6 +108,8 @@ export default async function TicketPage({ params, searchParams }: Props) {
         <CompanionManager
           token={r.token}
           max={r.max_companions}
+          allowedNames={limitsCompanionsToBase([...r.import_columns, ...Object.keys(r.extra)])
+            ? importedCompanionNames(r.extra).map((c) => c.fullName) : null}
           required={r.companion_mode === "REQUIRED"}
           companions={r.companions.map((c) => ({
             id: c.id, fullName: c.full_name, documentType: c.document_type, documentNumber: c.document_number, checkedIn: c.checked_in,

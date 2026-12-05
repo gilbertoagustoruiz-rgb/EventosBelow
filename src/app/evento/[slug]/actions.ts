@@ -4,7 +4,7 @@ import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { pgMessage, query, queryOne } from "@/lib/db";
-import { importedCompanionNames } from "@/lib/import-confirmation";
+import { importedCompanionNames, limitsCompanionsToBase, unauthorizedCompanion } from "@/lib/import-confirmation";
 import { sendConfirmationEmail } from "@/lib/email";
 import { createRateLimiter } from "@/lib/rate-limit";
 import { confirmationSchema, flattenErrors, type ConfirmationInput } from "@/lib/validation";
@@ -29,6 +29,7 @@ export interface InviteePreview {
   /** Fecha asignada por el organizador (si la base la trae) */
   assignedDateId: string | null;
   companions: ReturnType<typeof importedCompanionNames>;
+  restrictedCompanions: boolean;
 }
 
 export type LookupInviteeResult =
@@ -115,8 +116,8 @@ export async function lookupInvitee(slug: string, value: string): Promise<Lookup
     return { state: "LIMITED", message: "Demasiados intentos. Espera unos minutos y vuelve a intentarlo." };
   }
 
-  const event = await queryOne<{ id: string; registration_open: boolean }>(
-    "select id, registration_open and access_mode = 'CONFIRMACION' as registration_open from events where slug = $1 and is_published",
+  const event = await queryOne<{ id: string; registration_open: boolean; import_columns: string[] }>(
+    "select id, import_columns, registration_open and access_mode = 'CONFIRMACION' as registration_open from events where slug = $1 and is_published",
     [slug],
   );
   if (!event) return { state: "INVALID", message: "Evento no válido." };
@@ -145,6 +146,7 @@ export async function lookupInvitee(slug: string, value: string): Promise<Lookup
       company: inv.company,
       assignedDateId: inv.event_date_id,
       companions: importedCompanionNames(inv.extra),
+      restrictedCompanions: limitsCompanionsToBase([...event.import_columns, ...Object.keys(inv.extra)]),
     },
   };
 }
@@ -163,16 +165,16 @@ export async function confirmRegistration(slug: string, input: ConfirmationInput
   // La fecha y el invitado deben pertenecer al evento del slug
   const ctx = await queryOne<{
     event_id: string; event_day: string; starts_at: string; ends_at: string; name: string;
-    venue: string | null; primary_color: string;
+    venue: string | null; primary_color: string; import_columns: string[];
   }>(
-    `select e.id as event_id, d.event_day, d.starts_at::text, d.ends_at::text, e.name, e.venue, e.primary_color
+    `select e.id as event_id, d.event_day, d.starts_at::text, d.ends_at::text, e.name, e.venue, e.primary_color, e.import_columns
        from event_dates d join events e on e.id = d.event_id
       where d.id = $1 and e.slug = $2 and e.access_mode = 'CONFIRMACION'`,
     [d.eventDateId, slug],
   );
   if (!ctx) return { ok: false, code: "DATE_NOT_FOUND", message: DB_ERRORS.DATE_NOT_FOUND };
-  const inv = await queryOne<InviteeRow>(
-    `select id, full_name, document_type, document_number, employee_code, company, email, phone, event_date_id
+  const inv = await queryOne<InviteeRow & { extra: Record<string, string> }>(
+    `select id, full_name, document_type, document_number, employee_code, company, email, phone, event_date_id, extra
        from invitees where id = $1 and event_id = $2`,
     [d.inviteeId, ctx.event_id],
   );
@@ -187,6 +189,15 @@ export async function confirmRegistration(slug: string, input: ConfirmationInput
     return {
       ok: false, code: "COMPANION_IS_HOLDER", message: DB_ERRORS.COMPANION_IS_HOLDER,
       fieldErrors: { [`companions.${clash}.documentNumber`]: "Es tu mismo documento" },
+    };
+  }
+
+  if (limitsCompanionsToBase([...ctx.import_columns, ...Object.keys(inv.extra)])) {
+    const allowed = importedCompanionNames(inv.extra).map((c) => c.fullName);
+    const index = unauthorizedCompanion(d.companions.map((c) => c.fullName), allowed);
+    if (index >= 0) return {
+      ok: false, code: "COMPANION_NOT_INVITED", message: "Selecciona únicamente los acompañantes de tu invitación.",
+      fieldErrors: { [`companions.${index}.fullName`]: "Este nombre no está disponible en tu invitación" },
     };
   }
 
