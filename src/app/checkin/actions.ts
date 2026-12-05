@@ -7,6 +7,7 @@ import type { Registration } from "@/lib/types";
 
 /** Estado visual de una validación */
 export type LookupState =
+  | "DENIED"
   | "VALID" //            verde: hay personas pendientes de ingresar
   | "ALREADY_IN" //       rojo: todos ya ingresaron (se muestra a qué hora)
   | "WRONG_DATE" //       rojo: registrado para otra fecha
@@ -38,6 +39,7 @@ export interface CheckinPerson {
   status: Registration["status"];
   /** Invitado de la base aún sin inscripción (evento «solo asistencia»): se inscribe al verificarlo */
   fromBase?: boolean;
+  blocked?: boolean;
   /** Datos de la base de invitados elegidos para mostrarse al acreditar */
   details?: { label: string; value: string }[];
 }
@@ -64,7 +66,8 @@ const SELECT = `
                      from events e
                      join invitees i on i.id = r.invitee_id
                      cross join unnest(e.checkin_fields) with ordinality as f(h, n)
-                    where e.id = r.event_id and coalesce(invitee_field(i, f.h), '') <> ''), '[]') as details
+                    where e.id = r.event_id and coalesce(invitee_field(i, f.h), '') <> ''), '[]') as details,
+         event_document_blocked(r.event_id, r.document_number) as blocked
     from registrations r`;
 
 type Row = Pick<
@@ -80,7 +83,7 @@ type Row = Pick<
   | "job_title"
   | "holder_checked_in_at"
   | "status"
-> & { companions: CheckinCompanion[]; details: { label: string; value: string }[] };
+> & { blocked: boolean; companions: CheckinCompanion[]; details: { label: string; value: string }[] };
 
 function toPerson(r: Row): CheckinPerson {
   return {
@@ -100,10 +103,12 @@ function toPerson(r: Row): CheckinPerson {
     eventDateId: r.event_date_id,
     status: r.status,
     details: r.details,
+    blocked: r.blocked,
   };
 }
 
 function evaluate(r: Row, eventDateId: string): LookupState {
+  if (r.blocked) return "DENIED";
   if (r.status === "CANCELADO") return "CANCELLED";
   if (r.event_date_id !== eventDateId) return "WRONG_DATE";
   const pending = !r.holder_checked_in_at || r.companions.some((c) => !c.checkedInAt);
@@ -147,8 +152,11 @@ export async function lookupRegistration(input: z.input<typeof lookupSchema>): P
   let row: Row | null = null;
   let full = false;
   if (inviteeId) {
+    const blocked = await queryOne("select 1 from invitees where id = $1 and event_id = $2 and event_document_blocked(event_id, document_number)", [inviteeId, eventId]);
+    if (blocked) return { state: "DENIED", person: null };
     if (await attendanceOnly(eventId)) {
       const m = await fromInvitee(eventId, eventDateId, inviteeId);
+      if (m.denied) return { state: "DENIED", person: null };
       row = m.row;
       full = m.full;
     }
@@ -157,7 +165,10 @@ export async function lookupRegistration(input: z.input<typeof lookupSchema>): P
   } else if (token && /^[a-f0-9]{32}$/i.test(token)) {
     row = await queryOne<Row>(`${SELECT} where r.event_id = $1 and r.token = $2`, [eventId, token.toLowerCase()]);
   } else if (code || codes?.length) {
-    for (const candidate of code ? [code] : codes!) {
+    const candidates = code ? [code] : codes!;
+    const denied = await queryOne("select 1 from unnest($2::text[]) c where event_document_blocked($1, c) limit 1", [eventId, candidates]);
+    if (denied) return { state: "DENIED", person: null };
+    for (const candidate of candidates) {
       row = await findByCode(eventId, eventDateId, candidate);
       if (row) break;
     }
@@ -167,6 +178,7 @@ export async function lookupRegistration(input: z.input<typeof lookupSchema>): P
         const inv = await findInvitee(eventId, candidate);
         if (!inv) continue;
         const m = await fromInvitee(eventId, eventDateId, inv);
+        if (m.denied) return { state: "DENIED", person: null };
         row = m.row;
         full = m.full;
         break;
@@ -234,7 +246,7 @@ async function findInvitee(eventId: string, code: string) {
  * Evento «solo asistencia»: crea la inscripción del invitado (en su fecha asignada o en la fecha activa)
  * al verificarlo en puerta. Si ya la tiene, la devuelve.
  */
-async function fromInvitee(eventId: string, eventDateId: string, inviteeId: string): Promise<{ row: Row | null; full: boolean }> {
+async function fromInvitee(eventId: string, eventDateId: string, inviteeId: string): Promise<{ row: Row | null; full: boolean; denied?: boolean }> {
   const existing = () =>
     queryOne<Row>(
       `${SELECT} where r.event_id = $1 and r.invitee_id = $2 order by (r.status = 'CANCELADO'), r.created_at desc limit 1`,
@@ -242,11 +254,12 @@ async function fromInvitee(eventId: string, eventDateId: string, inviteeId: stri
     );
   const found = await existing();
   if (found) return { row: found, full: false };
-  const inv = await queryOne<{ event_date_id: string | null; document_type: string; document_number: string; full_name: string }>(
-    "select event_date_id, document_type, document_number, full_name from invitees where id = $1 and event_id = $2",
+  const inv = await queryOne<{ event_date_id: string | null; document_type: string; document_number: string; full_name: string; blocked: boolean }>(
+    "select event_date_id, document_type, document_number, full_name, event_document_blocked(event_id, document_number) as blocked from invitees where id = $1 and event_id = $2",
     [inviteeId, eventId],
   );
   if (!inv) return { row: null, full: false };
+  if (inv.blocked) return { row: null, full: false, denied: true };
   try {
     await query(
       "select * from register_attendee($1, $2, $3, null, null, $4::document_type, $5, null, null, null, '[]'::jsonb, true)",
@@ -303,31 +316,35 @@ export async function searchRegistrations(input: z.input<typeof searchSchema>): 
   const people = rows.map(toPerson);
 
   // Solo asistencia: también los invitados de la base que aún no ingresan
-  if (people.length < 15 && (await attendanceOnly(eventId))) {
+  if (people.length < 15) {
+    const allowBase = await attendanceOnly(eventId);
     const base = await query<{
       id: string; full_name: string; document_type: string; document_number: string; employee_code: string | null;
       email: string | null; company: string | null; job_title: string | null; event_date_id: string | null;
       details: { label: string; value: string }[];
+      blocked: boolean;
     }>(
       `select i.id, i.full_name, i.document_type, i.document_number, i.employee_code, i.email, i.company, i.job_title, i.event_date_id,
+              event_document_blocked(i.event_id, i.document_number) as blocked,
               coalesce((select json_agg(json_build_object('label', invitee_field_label(f.h), 'value', invitee_field(i, f.h)) order by f.n)
                           from events e cross join unnest(e.checkin_fields) with ordinality as f(h, n)
                          where e.id = i.event_id and coalesce(invitee_field(i, f.h), '') <> ''), '[]') as details
          from invitees i
         where i.event_id = $1
+          and ($5 or event_document_blocked(i.event_id, i.document_number))
           and not exists (select 1 from registrations r where r.invitee_id = i.id)
           and (i.full_name ilike '%' || $2 || '%'
             or ($3 <> '' and (i.document_number like $3 || '%' or upper(i.employee_code) like $3 || '%')))
         order by i.full_name
         limit $4`,
-      [eventId, term, doc, 15 - people.length],
+      [eventId, term, doc, 15 - people.length, allowBase],
     );
     for (const i of base) {
       people.push({
         id: i.id, fullName: i.full_name, documentType: i.document_type, documentNumber: i.document_number,
         employeeCode: i.employee_code, email: i.email, company: i.company, jobTitle: i.job_title,
         holderCheckedInAt: null, companions: [], eventDateId: i.event_date_id ?? eventDateId ?? "",
-        status: "REGISTRADO", fromBase: true, details: i.details,
+        status: "REGISTRADO", fromBase: true, details: i.details, blocked: i.blocked,
       });
     }
     people.sort((a, b) => a.fullName.localeCompare(b.fullName, "es"));
@@ -362,6 +379,8 @@ export async function performCheckIn(input: z.input<typeof checkInSchema>): Prom
     "select check_in($1, $2, $3, $4::uuid[], $5, $6, $7) as r",
     [registrationId, eventDateId, holder, companionIds, access.userId, access.employeeId, method],
   );
+
+  if (res?.r.result === "DENIED") return { state: "DENIED", person: null };
 
   const fresh = await lookupRegistration({ eventId, eventDateId, registrationId, key });
   return { ...fresh, justCheckedIn: res?.r.result === "OK" ? (res.r.persons ?? 1) : 0 };

@@ -77,7 +77,7 @@ const aliases: Record<string, string[]> = {
   lastName1: ["apellido paterno", "primer apellido", "ap paterno", "paterno", "apellido", "last name"],
   lastName2: ["apellido materno", "segundo apellido", "ap materno", "materno"],
   lastNames: ["apellidos"],
-  document: ["dni", "documento", "documento identidad", "nro doc id", "nro documento id", "doc id", "document id", "doc", "cedula", "pasaporte", "ce", "document number"],
+  document: ["dni", "documento", "documento identidad", "nro doc id", "nro documento id", "doc id", "document id", "doc", "cedula", "pasaporte", "ce", "document number", "numero de identificacion"],
   documentType: ["tipo documento", "tipo doc", "tipo", "tipo identificacion", "documento tipo"],
   code: [
     "codigo", "codigo vendedor", "codigo empleado", "codigo asesor", "codigo trabajador", "codigo colaborador", "codigo rh",
@@ -161,7 +161,23 @@ async function parse(fd: FormData) {
   } catch {
     throw Error("No se pudo leer el archivo. Guárdalo como Excel (.xlsx) e inténtalo otra vez.");
   }
-  const sheet = book.worksheets[0];
+  const blacklistSheet = book.worksheets.find((sheet) => canonical(sheet.name) === "lista negra");
+  const blockedDocuments = new Set<string>();
+  if (blacklistSheet) {
+    const headings = blacklistSheet.getRow(1).values as ExcelJS.CellValue[];
+    const documentColumn = headings.findIndex((value, index) => index > 0 && canonicalAliases.document.has(canonical(cell(value))));
+    if (documentColumn < 1) throw Error("No se identificó el documento en la hoja Lista negra.");
+    if (blacklistSheet.rowCount > MAX_ROWS + 1) throw Error("La hoja Lista negra supera el límite de filas.");
+    blacklistSheet.eachRow((row, index) => {
+      if (index === 1) return;
+      let document = cell(row.getCell(documentColumn).value).toUpperCase().replace(/[\s.-]/g, "");
+      if (/^\d{5,7}$/.test(document)) document = document.padStart(8, "0");
+      if (!/^[A-Z0-9]{4,40}$/.test(document)) throw Error(`Lista negra, fila ${index}: documento inválido.`);
+      blockedDocuments.add(document);
+    });
+  }
+  const sheet = book.worksheets.find((sheet) => canonical(sheet.name) === "total trabajadores")
+    ?? book.worksheets.find((sheet) => sheet !== blacklistSheet);
   if (!sheet || sheet.rowCount < 2) throw Error("El archivo no contiene registros.");
   if (sheet.rowCount > MAX_ROWS + 1) throw Error(`Máximo ${MAX_ROWS.toLocaleString("es-PE")} filas por archivo.`);
 
@@ -314,11 +330,11 @@ async function parse(fd: FormData) {
       extra: { ...extra },
       line: i, name, documentType, document, code, email, phone,
       company: get("company"), jobTitle: get("jobTitle"), dateText, dateId, errors, save, companions,
-      confirm: wantsConfirmation && confirmationErrors.length === 0 && name.length >= 2,
+      confirm: !blockedDocuments.has(document) && wantsConfirmation && confirmationErrors.length === 0 && name.length >= 2,
     });
   }
   if (rows.length === 0) throw Error("El archivo no contiene registros.");
-  return { eventId, rows, columns, headers: headerNames.map((h) => h.name) };
+  return { eventId, rows, columns, blockedDocuments, headers: headerNames.map((h) => h.name) };
 }
 
 /** Marca filas que actualizan invitados existentes y códigos que ya usa otra persona. */
@@ -345,7 +361,7 @@ async function markExisting(eventId: string, rows: Row[], client?: PoolClient) {
 
 export async function previewImport(_: ImportResult, fd: FormData): Promise<ImportResult> {
   try {
-    const { eventId, rows, columns } = await parse(fd);
+    const { eventId, rows, columns, blockedDocuments } = await parse(fd);
     await markExisting(eventId, rows);
     const valid = rows.filter((r) => !r.errors.length);
     const updates = rows.filter((r) => r.exists).length;
@@ -357,9 +373,9 @@ export async function previewImport(_: ImportResult, fd: FormData): Promise<Impo
       .map(({ line, name, documentType, document, code, email, phone, dateText, errors }) => ({ line, name, documentType, document, code, email, phone, dateText, errors }));
     return {
       ok: true,
-      message: issues.length
+      message: (blockedDocuments.size ? `Lista negra: ${blockedDocuments.size} documentos. ` : "") + (issues.length
         ? "Vista previa lista. Puedes cargar la lista completa (las observaciones se ajustan como se indica) o solo las filas sin observaciones."
-        : "Vista previa lista. Todas las filas están correctas.",
+        : "Vista previa lista. Todas las filas están correctas."),
       valid: valid.length,
       invalid: issues.length,
       updates,
@@ -403,7 +419,7 @@ export async function exportIssues(eventId: string, issues: NonNullable<ImportRe
 
 export async function commitImport(_: ImportResult, fd: FormData): Promise<ImportResult> {
   try {
-    const { eventId, rows, headers } = await parse(fd);
+    const { eventId, rows, headers, blockedDocuments } = await parse(fd);
     const full = fd.get("mode") === "all";
     let selected = 0;
     const repeated = rows.filter((r) => r.save.skip).length;
@@ -425,6 +441,12 @@ export async function commitImport(_: ImportResult, fd: FormData): Promise<Impor
     // Inserta o actualiza por documento; un código ya usado por otra persona se omite sin abortar la carga.
     await transaction(async (client) => {
       await client.query("select id from events where id = $1 for no key update", [eventId]);
+      if (blockedDocuments.size) {
+        await client.query(
+          "insert into event_blacklist (event_id, document_number) select $1, doc from unnest($2::text[]) doc on conflict do nothing",
+          [eventId, [...blockedDocuments]],
+        );
+      }
       await markExisting(eventId, rows, client);
       const valid = full ? rows.filter((r) => !r.save.skip) : rows.filter((r) => !r.errors.length);
       selected = valid.length;
@@ -448,10 +470,10 @@ export async function commitImport(_: ImportResult, fd: FormData): Promise<Impor
           );
           if (r.confirm) {
             const result = await client.query<{ created: boolean }>(
-              "select import_attendee_confirmation($1, $2, $3, $4) as created",
-              [eventId, res.rows[0].id, r.save.dateId, JSON.stringify(r.companions)],
+              "select import_attendee_confirmation($1, $2, $3, $4) as created where not event_document_blocked($1, $5)",
+              [eventId, res.rows[0].id, r.save.dateId, JSON.stringify(r.companions), r.save.document],
             );
-            if (result.rows[0].created) confirmed++;
+            if (result.rows[0]?.created) confirmed++;
           }
           await client.query("release savepoint inv_row");
           if (res.rows[0].inserted) imported++;
@@ -489,6 +511,7 @@ export async function commitImport(_: ImportResult, fd: FormData): Promise<Impor
         (full ? (repeated ? ` Repetidos en el Excel (no se cargan): ${repeated}.` : "") : ` Sin cargar por observaciones: ${rows.length - selected}.`) +
         (conflicts ? ` Omitidos por código duplicado: ${conflicts}.` : "") +
         " Inscripciones nuevas: " + confirmed + "." +
+        (blockedDocuments.size ? ` Documentos bloqueados del archivo: ${blockedDocuments.size}.` : "") +
         (registrationIssues.length ? " Filas rechazadas al confirmar: " + registrationIssues.length + ". Revisa las observaciones." : ""),
       issues: registrationIssues,
       valid: imported + updates,

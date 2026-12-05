@@ -364,6 +364,7 @@ function ResultPanel({
         subtitle: justCheckedIn === 1 ? "Puede pasar" : `Pueden pasar ${justCheckedIn} personas`,
       }
     : {
+        DENIED: { icon: <SearchX />, title: "INGRESO DENEGADO", subtitle: "Documento bloqueado para este evento" },
         VALID: {
           icon: <CheckCircle2 />,
           title: "Registro válido",
@@ -663,6 +664,7 @@ function SearchPanel({
               >
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium">{p.fullName}</p>
+                  {p.blocked && <p className="text-xs font-semibold text-red-400">INGRESO DENEGADO</p>}
                   <p className="truncate text-sm text-slate-400">
                     {p.documentType} {p.documentNumber}
                     {p.employeeCode && ` · Cód. ${p.employeeCode}`}
