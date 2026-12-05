@@ -385,3 +385,92 @@ test("cierre programado: pasada la hora no se confirma ni se cambian acompañant
     await cleanup(s);
   }
 });
+test("Excel: fecha única, QR estable y acompañantes sin documento", async () => {
+  const s = await seed({ capacity: 1 });
+  try {
+    const inv = await invitee(s);
+    const confirm = (names) => pool.query("select import_attendee_confirmation($1,$2,null,$3) as created", [
+      s.event, inv.id, JSON.stringify(names.map((full_name) => ({ full_name }))),
+    ]).then(({ rows }) => rows[0].created);
+
+    await assert.rejects(confirm(["Primera Persona"]), /IMPORT_DATE_REQUIRED/);
+    await pool.query("delete from event_dates where id = $1", [s.day2]);
+    assert.equal(await confirm(["Primera Persona"]), true);
+    const get = () => pool.query(
+      "select id, token, companions_count from registrations where invitee_id = $1", [inv.id],
+    ).then(({ rows }) => rows[0]);
+    const initial = await get();
+    assert.match(initial.token, /^[0-9a-f]{32}$/);
+    assert.deepEqual(await Promise.all([
+      confirm(["primera persona", "Segunda Persona"]), confirm(["Primera Persona", "Segunda Persona"]),
+    ]), [false, false]);
+    assert.deepEqual(await get(), { ...initial, companions_count: 2 });
+    assert.equal(await taken(s.day), 1);
+    const companions = await pool.query(
+      "select full_name, document_type, document_number from companions where registration_id = $1 order by position",
+      [initial.id],
+    );
+    assert.deepEqual(companions.rows, [
+      { full_name: "Primera Persona", document_type: null, document_number: null },
+      { full_name: "Segunda Persona", document_type: null, document_number: null },
+    ]);
+    await assert.rejects(confirm(["Tercera Persona"]), /TOO_MANY_COMPANIONS/);
+  } finally {
+    await cleanup(s);
+  }
+});
+
+test("Excel y portal concurren por el último cupo sin dejar escrituras parciales", async () => {
+  const s = await seed({ capacity: 1 });
+  const foreign = await seed();
+  try {
+    const excel = await invitee(s);
+    const portal = await invitee(s);
+    const confirm = (date) => pool.query("select import_attendee_confirmation($1,$2,$3,$4)", [
+      s.event, excel.id, date, JSON.stringify([{ full_name: "Acompañante sin DNI" }]),
+    ]);
+    await assert.rejects(confirm(foreign.day), /DATE_NOT_FOUND/);
+    await assert.rejects(register(s, s.day, portal, [{ full_name: "Sin documento" }]), /INVALID/);
+    assert.equal(await taken(s.day), 0);
+
+    const outcomes = await Promise.allSettled([confirm(s.day), register(s, s.day, portal)]);
+    assert.equal(outcomes.filter((r) => r.status === "fulfilled").length, 1);
+    assert.match(outcomes.find((r) => r.status === "rejected").reason.message, /SOLD_OUT/);
+    assert.equal(await taken(s.day), 1);
+    const { rows } = await pool.query("select id, invitee_id, companions_count from registrations where event_id = $1", [s.event]);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].companions_count, rows[0].invitee_id === excel.id ? 1 : 0);
+    if (rows[0].invitee_id === excel.id) await assert.rejects(confirm(s.day2), /IMPORT_DATE_CONFLICT/);
+  } finally {
+    await cleanup(s);
+    await cleanup(foreign);
+  }
+});
+
+test("Excel reutiliza la inscripción del mismo titular cuando el portal gana la carrera", async () => {
+  const s = await seed({ capacity: 1 });
+  try {
+    const inv = await invitee(s);
+    const publicClient = await pool.connect();
+    try {
+      await publicClient.query("begin");
+      const { rows: [ticket] } = await publicClient.query(
+        "select * from register_attendee($1,$2,'Titular',null,null,'DNI',$3,null,null,null,'[]',false)",
+        [s.day, inv.id, inv.doc],
+      );
+      const pending = pool.query("select import_attendee_confirmation($1,$2,$3,$4) as created", [
+        s.event, inv.id, s.day, JSON.stringify([{ full_name: "Acompañante Excel" }]),
+      ]);
+      await publicClient.query("commit");
+      assert.equal((await pending).rows[0].created, false);
+      const { rows } = await pool.query("select token, companions_count from registrations where invitee_id = $1", [inv.id]);
+      assert.deepEqual(rows, [{ token: ticket.out_token, companions_count: 1 }]);
+      assert.equal(await taken(s.day), 1);
+    } finally {
+      await publicClient.query("rollback");
+      publicClient.release();
+    }
+  } finally {
+    await cleanup(s);
+  }
+});

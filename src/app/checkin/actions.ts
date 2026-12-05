@@ -18,8 +18,8 @@ export type LookupState =
 export interface CheckinCompanion {
   id: string;
   fullName: string;
-  documentType: string;
-  documentNumber: string;
+  documentType: string | null;
+  documentNumber: string | null;
   checkedInAt: string | null;
 }
 

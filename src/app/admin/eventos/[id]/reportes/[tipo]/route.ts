@@ -94,7 +94,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     }>(
       `select r.full_name, r.document_type, r.document_number, r.employee_code, r.company, r.event_date_id,
               r.companions_count, r.seats, r.created_at, r.status, r.email, r.phone,
-              (select string_agg(c.full_name || ' (' || c.document_type || ' ' || c.document_number || ')', '; ' order by c.position)
+              (select string_agg(c.full_name || coalesce(' (' || c.document_type || ' ' || c.document_number || ')', ' (sin documento)'), '; ' order by c.position)
                  from companions c where c.registration_id = r.id) as companions_list
          from registrations r
         where r.event_id = $1 and r.status <> 'CANCELADO'

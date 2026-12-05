@@ -61,7 +61,7 @@ export function CompanionForm({
   ids, companion, onDone,
 }: {
   ids: Hidden;
-  companion?: { id: string; fullName: string; documentType: string; documentNumber: string };
+  companion?: { id: string; fullName: string; documentType: string | null; documentNumber: string | null };
   onDone?: () => void;
 }) {
   const [state, action] = useActionState<FormState, FormData>(saveCompanion, {});
@@ -90,7 +90,7 @@ export function CompanionForm({
         </div>
         <div className="sm:col-span-2">
           <label className="label text-xs" htmlFor={`c-doc-${k}`}>Documento</label>
-          <input id={`c-doc-${k}`} name="documentNumber" defaultValue={companion?.documentNumber} className="input" autoComplete="off" />
+          <input id={`c-doc-${k}`} name="documentNumber" defaultValue={companion?.documentNumber ?? ""} className="input" autoComplete="off" />
           <FieldError error={e.documentNumber} />
         </div>
       </div>
@@ -105,7 +105,7 @@ export function EditableCompanion({
   ids, companion, children,
 }: {
   ids: Hidden;
-  companion: { id: string; fullName: string; documentType: string; documentNumber: string };
+  companion: { id: string; fullName: string; documentType: string | null; documentNumber: string | null };
   children: React.ReactNode;
 }) {
   const [editing, setEditing] = useState(false);
@@ -123,7 +123,7 @@ export function EditableCompanion({
     <li className="flex flex-wrap items-center gap-3 py-3">
       <span className="min-w-0 flex-1">
         <span className="block font-medium">{companion.fullName}</span>
-        <span className="text-sm text-slate-500">{companion.documentType} {companion.documentNumber}</span>
+        <span className="text-sm text-slate-500">{companion.documentNumber ? companion.documentType + " " + companion.documentNumber : "Sin documento"}</span>
       </span>
       <button type="button" onClick={() => setEditing(true)} className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-indigo-700 hover:bg-indigo-50">
         <Pencil className="size-4" /> Editar

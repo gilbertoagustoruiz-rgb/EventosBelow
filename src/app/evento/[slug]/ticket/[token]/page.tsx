@@ -28,7 +28,7 @@ export default async function TicketPage({ params, searchParams }: Props) {
     document_type: DocumentType;
     document_number: string;
     company: string | null;
-    companions: { id: string; full_name: string; document_type: string; document_number: string; checked_in: boolean }[];
+    companions: { id: string; full_name: string; document_type: string | null; document_number: string | null; checked_in: boolean }[];
     holder_checked_in_at: string | null;
     slug: string;
     name: string;
