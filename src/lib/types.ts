@@ -97,8 +97,8 @@ export interface Companion {
   registration_id: string;
   position: number;
   full_name: string;
-  document_type: DocumentType;
-  document_number: string;
+  document_type: DocumentType | null;
+  document_number: string | null;
   checked_in_at: string | null;
 }
 

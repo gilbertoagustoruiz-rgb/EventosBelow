@@ -135,7 +135,7 @@ export function ImportForm({ eventId }: { eventId: string }) {
               <div className="max-h-80 overflow-auto rounded-xl border border-slate-200">
                 <table className="w-full text-left text-xs">
                   <thead className="sticky top-0 bg-slate-50 text-slate-500">
-                    <tr><th className="p-2">Fila</th><th className="p-2">Nombre</th><th className="p-2">Documento</th><th className="p-2">Código</th><th className="p-2">Fecha</th><th className="p-2">Correo</th><th className="p-2">Resultado</th></tr>
+                    <tr><th className="p-2">Fila</th><th className="p-2">Nombre</th><th className="p-2">Documento</th><th className="p-2">Código</th><th className="p-2">Fecha</th><th className="p-2">Correo</th><th className="p-2">Inscripción</th><th className="p-2">Resultado</th></tr>
                   </thead>
                   <tbody>
                     {preview.preview.map((r) => (
@@ -146,6 +146,7 @@ export function ImportForm({ eventId }: { eventId: string }) {
                         <td className="p-2">{r.code || "—"}</td>
                         <td className="p-2 whitespace-nowrap">{r.dateText || "—"}</td>
                         <td className="p-2">{r.email || "—"}</td>
+                        <td className="p-2">{r.confirm ? (r.companions.map((c) => c.full_name).join(", ") || "Titular confirmado") : "—"}</td>
                         <td className={`p-2 ${r.errors.length ? "text-amber-700" : "text-emerald-700"}`}>{r.errors.join("; ") || (r.exists ? "Actualiza" : "Nuevo")}</td>
                       </tr>
                     ))}
@@ -187,8 +188,8 @@ export function ImportForm({ eventId }: { eventId: string }) {
               <CheckCircle2 className="size-5" /> Base de invitados cargada
             </p>
             <p className="mt-1 text-sm text-emerald-800">{result.message}</p>
-            {preview.issues && preview.issues.length > 0 && file && (
-              <div className="mt-3"><IssueButtons eventId={eventId} issues={preview.issues} fileName={file.name} /></div>
+            {file && Boolean(result.issues?.length || preview.issues?.length) && (
+              <div className="mt-3"><IssueButtons eventId={eventId} issues={[...(preview.issues ?? []), ...(result.issues ?? [])]} fileName={file.name} /></div>
             )}
             <div className="mt-4 flex flex-wrap gap-2">
               <Link href={`/admin/eventos/${eventId}/invitados`} className="btn-brand"><Users className="size-4" /> Ver invitados</Link>

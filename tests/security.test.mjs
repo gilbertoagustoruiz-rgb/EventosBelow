@@ -89,3 +89,18 @@ test("ExcelJS escribe y lee exportaciones con formato condicional tras actualiza
   assert.equal(restored.getWorksheet("Registros").getCell("A2").value, "Ana Pérez");
   assert.equal(restored.getWorksheet("Registros").getCell("B2").value, 2);
 });
+
+test("Excel distingue SÍ, NO y filas sin respuesta", async () => {
+  const { parseImportConfirmation } = await loadHelper("import-confirmation");
+  const yes = { status: " sí ", name: " Ana  Pérez " };
+  const no = { status: "NO", name: "Luis Pérez" };
+  assert.deepEqual(parseImportConfirmation("", [yes, no]), {
+    wantsConfirmation: true, companions: [{ full_name: "Ana Pérez" }], errors: [],
+  });
+  assert.equal(parseImportConfirmation("", [no]).wantsConfirmation, false);
+  assert.equal(parseImportConfirmation("Sí", []).wantsConfirmation, true);
+  assert.equal(parseImportConfirmation("NO", [yes]).errors.length, 1);
+  assert.equal(parseImportConfirmation("", [yes, { ...yes, name: "ana pérez" }]).errors.length, 1);
+  assert.equal(parseImportConfirmation("", [{ ...yes, name: "" }]).errors.length, 1);
+  assert.equal(parseImportConfirmation("", [{ ...yes, status: "Tal vez" }]).errors.length, 1);
+});

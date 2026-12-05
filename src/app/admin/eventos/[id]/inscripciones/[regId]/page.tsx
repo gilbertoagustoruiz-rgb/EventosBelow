@@ -24,7 +24,7 @@ export default async function EditAttendeePage({ params }: { params: Promise<{ i
   if (!event || !reg) notFound();
   const [dates, companions] = await Promise.all([
     query<EventDate>("select * from event_dates where event_id = $1 order by event_day, starts_at", [id]),
-    query<{ id: string; full_name: string; document_type: string; document_number: string; checked_in_at: string | null }>(
+    query<{ id: string; full_name: string; document_type: string | null; document_number: string | null; checked_in_at: string | null }>(
       "select id, full_name, document_type, document_number, checked_in_at from companions where registration_id = $1 order by position",
       [regId],
     ),

@@ -7,7 +7,7 @@ import { addCompanion, removeCompanion } from "@/app/evento/[slug]/ticket/[token
 import { DOCUMENT_LABELS, DOCUMENT_TYPES } from "@/lib/validation";
 import type { DocumentType } from "@/lib/types";
 
-interface Companion { id: string; fullName: string; documentType: string; documentNumber: string; checkedIn: boolean }
+interface Companion { id: string; fullName: string; documentType: string | null; documentNumber: string | null; checkedIn: boolean }
 
 /** Regularizar la confirmación: agregar o quitar acompañantes desde el ticket. */
 export function CompanionManager({
@@ -71,7 +71,7 @@ export function CompanionManager({
             <li key={c.id} className="flex items-center gap-3 px-3 py-2.5 text-sm">
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-medium">{c.fullName}</span>
-                <span className="text-slate-500">{c.documentType} {c.documentNumber}</span>
+                <span className="text-slate-500">{c.documentNumber ? c.documentType + " " + c.documentNumber : "Sin documento"}</span>
               </span>
               {c.checkedIn ? (
                 <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700"><CheckCircle2 className="size-4" /> Ingresó</span>

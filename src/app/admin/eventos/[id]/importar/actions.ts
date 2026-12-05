@@ -1,9 +1,12 @@
 "use server";
 
+import type { PoolClient } from "pg";
+import { createHash } from "node:crypto";
 import ExcelJS from "exceljs";
 import { revalidatePath } from "next/cache";
 import { requireEvent } from "@/lib/auth";
-import { pgCode, query, transaction } from "@/lib/db";
+import { pgCode, pgMessage, query, transaction } from "@/lib/db";
+import { parseImportConfirmation } from "@/lib/import-confirmation";
 import { DOCUMENT_TYPES, documentIssue } from "@/lib/validation";
 
 /* Carga de la base de invitados del evento (lista precargada).
@@ -25,6 +28,8 @@ type Row = {
   /** Observaciones de la fila (en «lista completa» se carga igual, con el ajuste indicado) */
   errors: string[];
   exists?: boolean;
+  confirm: boolean;
+  companions: { full_name: string }[];
   /** Todas las columnas del Excel tal como venían ({ encabezado: valor }) */
   extra: Record<string, string>;
   /** Valores con los que se guarda al cargar la lista completa */
@@ -53,7 +58,7 @@ const empty = (message: string): ImportResult => ({ ok: false, message, valid: 0
 
 const FIELD_LABELS: Record<string, string> = {
   name: "Nombre", lastName1: "Apellido paterno", lastName2: "Apellido materno", lastNames: "Apellidos", document: "Documento", documentType: "Tipo de documento", code: "Código",
-  email: "Correo", phone: "Celular", company: "Empresa", jobTitle: "Cargo", date: "Fecha de asistencia", companion1: "Invitado 1", companion2: "Invitado 2", confirmation1: "Confirmación 1", confirmation2: "Confirmación 2",
+  email: "Correo", phone: "Celular", company: "Empresa", jobTitle: "Cargo", date: "Fecha de asistencia", companion1: "Invitado 1", companion2: "Invitado 2", confirmation: "Confirmación del titular", confirmation1: "Confirmación 1", confirmation2: "Confirmación 2",
 };
 
 const MAX_ROWS = 5000;
@@ -66,6 +71,7 @@ const aliases: Record<string, string[]> = {
   name: ["nombre", "nombres", "nombre completo", "nombre y apellido", "nombre y apellidos", "nombres y apellido", "nombres y apellidos", "apellidos y nombres", "asistente", "participante", "invitado", "full name", "name", "first name"],
   companion1: ["invitado 1", "acompañante 1"],
   companion2: ["invitado 2", "acompañante 2"],
+  confirmation: ["confirmacion", "confirmacion titular", "confirmacion del titular", "asistencia confirmada"],
   confirmation1: ["1", "confirmacion 1"],
   confirmation2: ["2", "confirmacion 2"],
   lastName1: ["apellido paterno", "primer apellido", "ap paterno", "paterno", "apellido", "last name"],
@@ -220,12 +226,10 @@ async function parse(fd: FormData) {
     const phone = /[1-9]/.test(phoneRaw) ? phoneRaw : "";
     const dateRaw = get("date");
     const errors: string[] = [];
-    for (const slot of [1, 2]) {
-      if (!mapping[`companion${slot}`] || !mapping[`confirmation${slot}`]) continue;
-      const status = get(`confirmation${slot}`).normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toUpperCase();
-      if (status && status !== "SI" && status !== "NO") errors.push(`Confirmación ${slot}: usa SI o NO`);
-      if (status === "SI" && !get(`companion${slot}`)) errors.push(`Invitado ${slot}: falta el nombre del acompañante confirmado`);
-    }
+    const { wantsConfirmation, errors: confirmationErrors, companions } = parseImportConfirmation(
+      get("confirmation"),
+      [1, 2].map((slot) => ({ status: get("confirmation" + slot), name: get("companion" + slot) })),
+    );
     let dateText = "";
     let dateId: string | null = null;
     if (dateRaw) {
@@ -240,6 +244,13 @@ async function parse(fd: FormData) {
       }
     }
 
+    if (!dateRaw && eventDates.length === 1) {
+      dateId = eventDates[0].id;
+      dateText = showDay(eventDates[0].event_day);
+    }
+    if (dateRaw && !dateId) errors[errors.length - 1] += " (se carga sin fecha asignada)";
+    if (wantsConfirmation && !dateId) confirmationErrors.push("Asigna una fecha válida para crear la inscripción");
+
     // Valores con los que se guarda al cargar la lista completa (cada observación explica el ajuste)
     const save: Row["save"] = {
       name: name.length >= 2 ? name : `Sin nombre (${document || `fila ${i}`})`,
@@ -250,12 +261,16 @@ async function parse(fd: FormData) {
       phone: phone ? phone.slice(0, 30) : null,
       dateId,
     };
-    if (dateRaw && !dateId) errors[errors.length - 1] += " (se carga sin fecha asignada)";
 
     if (name.length < 2) errors.push("Falta el nombre (se carga como «Sin nombre»)");
     if (!document) {
-      save.document = `SD-${String(i).padStart(4, "0")}`;
-      errors.push(`Sin documento (se carga como ${save.document}; no podrá confirmar con DNI)`);
+      if (wantsConfirmation && !/^[A-Z0-9_-]{2,40}$/.test(code)) {
+        confirmationErrors.push("El titular necesita un documento o código válido para confirmar");
+      }
+      save.document = /^[A-Z0-9_-]{2,40}$/.test(code)
+        ? "SD-C-" + createHash("sha256").update(code).digest("hex").slice(0, 24)
+        : `SD-${String(i).padStart(4, "0")}`;
+      errors.push("Sin documento (se carga con un identificador interno)");
     } else {
       const issue = documentIssue(documentType as (typeof DOCUMENT_TYPES)[number], document);
       if (issue) errors.push(`${issue} (se carga tal cual)`);
@@ -270,8 +285,8 @@ async function parse(fd: FormData) {
     }
     if (phone && !PHONE.test(phone)) errors.push("Celular con formato no reconocido (se carga tal cual)");
 
-    if (document) {
-      const unique = save.documentType + ":" + document;
+    if (document || save.document.startsWith("SD-C-")) {
+      const unique = save.documentType + ":" + save.document;
       const first = seenDoc.get(unique);
       if (first) {
         errors.push(`Documento repetido en el Excel: se conserva la fila ${first} y esta no se carga`);
@@ -283,10 +298,12 @@ async function parse(fd: FormData) {
       if (seenCode.has(save.code)) {
         errors.push("Código repetido en el Excel (se omite)");
         save.code = null;
+        if (!document) save.skip = true;
       } else seenCode.add(save.code);
     }
 
-    const extra: Record<string, string> = {};
+    errors.push(...confirmationErrors);
+    const extra: Record<string, string> = Object.create(null);
     for (const h of headerNames) {
       const v = row.getCell(h.ix).value;
       const text = v instanceof Date ? v.toISOString().slice(0, 10).split("-").reverse().join("/") : cell(v);
@@ -294,9 +311,10 @@ async function parse(fd: FormData) {
     }
 
     rows.push({
-      extra,
+      extra: { ...extra },
       line: i, name, documentType, document, code, email, phone,
-      company: get("company"), jobTitle: get("jobTitle"), dateText, dateId, errors, save,
+      company: get("company"), jobTitle: get("jobTitle"), dateText, dateId, errors, save, companions,
+      confirm: wantsConfirmation && confirmationErrors.length === 0 && name.length >= 2,
     });
   }
   if (rows.length === 0) throw Error("El archivo no contiene registros.");
@@ -304,20 +322,23 @@ async function parse(fd: FormData) {
 }
 
 /** Marca filas que actualizan invitados existentes y códigos que ya usa otra persona. */
-async function markExisting(eventId: string, rows: Row[]) {
-  const existing = await query<{ document_type: string; document_number: string; employee_code: string | null }>(
-    "select document_type, document_number, upper(employee_code) as employee_code from invitees where event_id = $1",
-    [eventId],
-  );
+async function markExisting(eventId: string, rows: Row[], client?: PoolClient) {
+  type Identity = { document_type: string; document_number: string; employee_code: string | null };
+  const sql = "select document_type, document_number, upper(employee_code) as employee_code from invitees where event_id = $1";
+  const existing = client ? (await client.query<Identity>(sql, [eventId])).rows : await query<Identity>(sql, [eventId]);
   const byDoc = new Set(existing.map((r) => r.document_type + ":" + r.document_number));
   const codeOwner = new Map(existing.filter((r) => r.employee_code).map((r) => [r.employee_code!, r.document_type + ":" + r.document_number]));
   for (const r of rows) {
+    const owner = r.save.code ? codeOwner.get(r.save.code) : undefined;
+    if (!r.document && owner && /:SD-(?:\d+|C-[a-f0-9]+)$/.test(owner)) {
+      [r.save.documentType, r.save.document] = owner.split(":");
+    }
     const key = r.save.documentType + ":" + r.save.document;
     r.exists = !r.save.skip && byDoc.has(key);
-    const owner = r.save.code ? codeOwner.get(r.save.code) : undefined;
     if (owner && owner !== r.save.documentType + ":" + r.save.document) {
       r.errors.push("El código ya pertenece a otro invitado (se omite)");
       r.save.code = null;
+      if (!r.document) r.confirm = false;
     }
   }
 }
@@ -383,20 +404,34 @@ export async function exportIssues(eventId: string, issues: NonNullable<ImportRe
 export async function commitImport(_: ImportResult, fd: FormData): Promise<ImportResult> {
   try {
     const { eventId, rows, headers } = await parse(fd);
-    await markExisting(eventId, rows);
     const full = fd.get("mode") === "all";
-    const valid = full ? rows.filter((r) => !r.save.skip) : rows.filter((r) => !r.errors.length);
+    let selected = 0;
     const repeated = rows.filter((r) => r.save.skip).length;
     let imported = 0;
     let updates = 0;
     let conflicts = 0;
+    let confirmed = 0;
+    const registrationIssues: NonNullable<ImportResult["issues"]> = [];
+    const registrationErrors = new Map(Object.entries({
+      SOLD_OUT: "La fecha no tiene cupos disponibles",
+      TOO_MANY_COMPANIONS: "La inscripción supera el límite de acompañantes del evento",
+      COMPANION_REQUIRED: "El evento requiere un acompañante confirmado",
+      IMPORT_DATE_REQUIRED: "Se necesita una fecha de asistencia",
+      IMPORT_DATE_CONFLICT: "La inscripción existente tiene otra fecha",
+      DATE_NOT_FOUND: "La fecha ya no está disponible",
+      DUPLICATE: "Ya existe una inscripción con este documento",
+    }));
 
     // Inserta o actualiza por documento; un código ya usado por otra persona se omite sin abortar la carga.
     await transaction(async (client) => {
+      await client.query("select id from events where id = $1 for no key update", [eventId]);
+      await markExisting(eventId, rows, client);
+      const valid = full ? rows.filter((r) => !r.save.skip) : rows.filter((r) => !r.errors.length);
+      selected = valid.length;
       for (const r of valid) {
         await client.query("savepoint inv_row");
         try {
-          const res = await client.query<{ inserted: boolean }>(
+          const res = await client.query<{ id: string; inserted: boolean }>(
             `insert into invitees (event_id, document_type, document_number, employee_code, full_name, email, phone, company, job_title, event_date_id, extra)
              values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
              on conflict (event_id, document_type, document_number) do update set
@@ -408,43 +443,56 @@ export async function commitImport(_: ImportResult, fd: FormData): Promise<Impor
                phone         = coalesce(excluded.phone, invitees.phone),
                company       = coalesce(excluded.company, invitees.company),
                job_title     = coalesce(excluded.job_title, invitees.job_title)
-             returning (xmax = 0) as inserted`,
+             returning id, (xmax = 0) as inserted`,
             [eventId, r.save.documentType, r.save.document, r.save.code, r.save.name, r.save.email, r.save.phone, r.company || null, r.jobTitle || null, r.save.dateId, JSON.stringify(r.extra)],
           );
+          if (r.confirm) {
+            const result = await client.query<{ created: boolean }>(
+              "select import_attendee_confirmation($1, $2, $3, $4) as created",
+              [eventId, res.rows[0].id, r.save.dateId, JSON.stringify(r.companions)],
+            );
+            if (result.rows[0].created) confirmed++;
+          }
           await client.query("release savepoint inv_row");
           if (res.rows[0].inserted) imported++;
           else updates++;
         } catch (e) {
           await client.query("rollback to savepoint inv_row");
           await client.query("release savepoint inv_row");
-          if (pgCode(e) === "23505") conflicts++;
+          const message = pgCode(e) === "P0001" ? registrationErrors.get(pgMessage(e)) : undefined;
+          if (message) {
+            const { line, name, documentType, document, code, email, phone, dateText } = r;
+            registrationIssues.push({ line, name, documentType, document, code, email, phone, dateText, errors: [message] });
+          } else if (pgCode(e) === "23505") conflicts++;
           else throw e;
         }
       }
-    });
 
-    // Encabezados disponibles: los de esta carga primero, luego los de cargas anteriores
-    await query(
-      `update events set import_columns = array(
-         select h from (
-           select h, 0 as g, n from unnest($2::text[]) with ordinality as a(h, n)
-           union all
-           select h, 1, n from unnest(import_columns) with ordinality as b(h, n) where h <> all ($2::text[])
-         ) x order by g, n
-       ) where id = $1`,
-      [eventId, headers],
-    );
+      // Encabezados disponibles: los de esta carga primero, luego los de cargas anteriores
+      await client.query(
+        `update events set import_columns = array(
+           select h from (
+             select h, 0 as g, n from unnest($2::text[]) with ordinality as a(h, n)
+             union all
+             select h, 1, n from unnest(import_columns) with ordinality as b(h, n) where h <> all ($2::text[])
+           ) x order by g, n
+         ) where id = $1`,
+        [eventId, headers],
+      );
+    });
     revalidatePath("/admin/eventos/" + eventId);
     revalidatePath("/admin/eventos/" + eventId + "/invitados");
     return {
       ok: true,
       message:
         `Base cargada. Nuevos: ${imported}. Actualizados: ${updates}.` +
-        (full ? (repeated ? ` Repetidos en el Excel (no se cargan): ${repeated}.` : "") : ` Sin cargar por observaciones: ${rows.length - valid.length}.`) +
+        (full ? (repeated ? ` Repetidos en el Excel (no se cargan): ${repeated}.` : "") : ` Sin cargar por observaciones: ${rows.length - selected}.`) +
         (conflicts ? ` Omitidos por código duplicado: ${conflicts}.` : "") +
-        " Los invitados ya pueden confirmar su asistencia con su DNI o código.",
+        " Inscripciones nuevas: " + confirmed + "." +
+        (registrationIssues.length ? " Filas rechazadas al confirmar: " + registrationIssues.length + ". Revisa las observaciones." : ""),
+      issues: registrationIssues,
       valid: imported + updates,
-      invalid: rows.length - valid.length + conflicts,
+      invalid: rows.length - selected + conflicts + registrationIssues.length,
       updates,
       imported,
       preview: [],
