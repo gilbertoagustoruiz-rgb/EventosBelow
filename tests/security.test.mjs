@@ -130,3 +130,16 @@ test("la lista del Excel admite cada nombre una sola vez y bloquea nombres ajeno
   assert.equal(unauthorizedCompanion(["Ana Pérez", "Otro nombre"], names), 1);
   assert.equal(unauthorizedCompanion(["Ana Pérez"], []), 0);
 });
+
+test("la vista previa conserva los nombres y detecta las hojas aunque cambien de orden", async () => {
+  const { identifyImportSheets } = await loadHelper("import-sheets");
+  const sheets = identifyImportSheets(["Confirmados", "ÍTEMS EXTRA", "Lista negra", "Personal Limpieza", "Padrón general"]);
+  assert.deepEqual(sheets.map(({ name }) => name), ["Confirmados", "ÍTEMS EXTRA", "Lista negra", "Personal Limpieza", "Padrón general"]);
+  assert.deepEqual(sheets.map(({ role, imported }) => [role, imported]), [
+    ["confirmed", false], ["unknown", false], ["blacklist", true], ["cleaning", true], ["roster", true],
+  ]);
+  assert.equal(identifyImportSheets(["Base Diciembre"])[0].inferred, true);
+  assert.equal(identifyImportSheets(["Confirmados"])[0].imported, false);
+  const inferred = identifyImportSheets(["Notas", "Base Diciembre", "Confirmados"], [false, true, true]);
+  assert.deepEqual(inferred.map(({ imported }) => imported), [false, true, false]);
+});

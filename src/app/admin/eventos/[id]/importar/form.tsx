@@ -5,6 +5,11 @@ import Link from "next/link";
 import { AlertCircle, CheckCircle2, Download, FileSpreadsheet, Loader2, Printer, Upload, Users } from "lucide-react";
 import { commitImport, exportIssues, previewImport, type ImportResult } from "./actions";
 
+const SHEET_LABELS = {
+  roster: "Padrón principal", blacklist: "Lista negra", cleaning: "Personal de limpieza",
+  confirmed: "Confirmados · Importación pendiente", unknown: "Sin regla de importación",
+};
+
 type Issues = NonNullable<ImportResult["issues"]>;
 
 const esc = (v: unknown) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -103,6 +108,22 @@ export function ImportForm({ eventId }: { eventId: string }) {
           <p role="status" className={`rounded-xl p-3 text-sm ${preview.ok && !preview.message.startsWith("Atención") ? "bg-slate-50 text-slate-700" : "bg-amber-50 text-amber-800"}`}>
             {preview.message}
           </p>
+          {preview.sheets && preview.sheets.length > 0 && (
+            <section className="rounded-xl border border-slate-200 p-3 text-sm" aria-label="Hojas del Excel">
+              <h2 className="font-medium text-slate-700">Hojas del Excel</h2>
+              <ul className="mt-2 divide-y divide-slate-100">
+                {preview.sheets.map((sheet) => (
+                  <li key={sheet.name} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2">
+                    <span className="font-medium">{sheet.name}</span>
+                    <span className={preview.ok && sheet.imported ? "text-emerald-700" : "text-slate-600"}>
+                      {SHEET_LABELS[sheet.role]}{sheet.inferred && " · Detectado por formato"}
+                      {preview.ok && sheet.imported ? " · Se carga" : " · Omitida"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           {preview.ok && (
             <>
               {preview.columns && (
