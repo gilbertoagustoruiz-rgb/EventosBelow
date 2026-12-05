@@ -63,11 +63,11 @@ const PHONE = /^\+?[0-9\s().-]{6,25}$/;
 
 /** Encabezados reconocidos. Se comparan en forma canónica (ver `canonical`). */
 const aliases: Record<string, string[]> = {
-  name: ["nombre", "nombres", "nombre completo", "nombres y apellidos", "apellidos y nombres", "asistente", "participante", "invitado", "full name", "name", "first name"],
+  name: ["nombre", "nombres", "nombre completo", "nombre y apellido", "nombre y apellidos", "nombres y apellido", "nombres y apellidos", "apellidos y nombres", "asistente", "participante", "invitado", "full name", "name", "first name"],
   lastName1: ["apellido paterno", "primer apellido", "ap paterno", "paterno", "apellido", "last name"],
   lastName2: ["apellido materno", "segundo apellido", "ap materno", "materno"],
   lastNames: ["apellidos"],
-  document: ["dni", "documento", "documento identidad", "doc", "cedula", "pasaporte", "ce", "document number"],
+  document: ["dni", "documento", "documento identidad", "nro doc id", "nro documento id", "doc id", "document id", "doc", "cedula", "pasaporte", "ce", "document number"],
   documentType: ["tipo documento", "tipo doc", "tipo", "tipo identificacion", "documento tipo"],
   code: [
     "codigo", "codigo vendedor", "codigo empleado", "codigo asesor", "codigo trabajador", "codigo colaborador", "codigo rh",
