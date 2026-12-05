@@ -4,6 +4,7 @@ import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { pgMessage, query, queryOne } from "@/lib/db";
+import { importedCompanionNames } from "@/lib/import-confirmation";
 import { sendConfirmationEmail } from "@/lib/email";
 import { createRateLimiter } from "@/lib/rate-limit";
 import { confirmationSchema, flattenErrors, type ConfirmationInput } from "@/lib/validation";
@@ -27,6 +28,7 @@ export interface InviteePreview {
   company: string | null;
   /** Fecha asignada por el organizador (si la base la trae) */
   assignedDateId: string | null;
+  companions: ReturnType<typeof importedCompanionNames>;
 }
 
 export type LookupInviteeResult =
@@ -82,8 +84,8 @@ interface InviteeRow {
 }
 
 async function findInvitee(eventId: string, code: string) {
-  return queryOne<InviteeRow>(
-    `select id, full_name, document_type, document_number, employee_code, company, email, phone, event_date_id
+  return queryOne<InviteeRow & { extra: Record<string, string> }>(
+    `select id, full_name, document_type, document_number, employee_code, company, email, phone, event_date_id, extra
        from invitees
       where event_id = $1
         and (upper(document_number) = $2 or regexp_replace(upper(employee_code), '[[:space:].-]', '', 'g') = $2)
@@ -142,6 +144,7 @@ export async function lookupInvitee(slug: string, value: string): Promise<Lookup
       employeeCode: inv.employee_code,
       company: inv.company,
       assignedDateId: inv.event_date_id,
+      companions: importedCompanionNames(inv.extra),
     },
   };
 }

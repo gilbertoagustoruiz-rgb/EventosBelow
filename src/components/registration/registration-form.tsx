@@ -92,8 +92,11 @@ export function RegistrationForm({ slug, companionMode, maxCompanions, dates, ti
       try {
         const res = await lookupInvitee(slug, code);
         if (res.state === "FOUND") {
+          const prefilled = allowCompanions ? res.invitee.companions.filter((c) => c.preselected).slice(0, maxCompanions) : [];
+          setCompanions(prefilled.length ? prefilled.map((c) => ({ ...EMPTY_COMPANION, fullName: c.fullName })) :
+            Array.from({ length: minCompanions }, () => ({ ...EMPTY_COMPANION })));
           setInvitee(res.invitee);
-          if (res.invitee.assignedDateId) setDateId(res.invitee.assignedDateId);
+          setDateId(res.invitee.assignedDateId ?? (dates.length === 1 && !closedIds.has(dates[0].id) && (remaining[dates[0].id] ?? 0) > 0 ? dates[0].id : null));
           setErrors({});
         } else if (res.state === "REGISTERED") {
           router.push(`/evento/${slug}/ticket/${res.token}?ya=1`);
@@ -292,6 +295,16 @@ export function RegistrationForm({ slug, companionMode, maxCompanions, dates, ti
             </div>
           </div>
 
+          {invitee.companions.filter((suggestion) => !companions.some((c) => c.fullName === suggestion.fullName)).map(({ fullName }) => (
+            <button key={fullName} type="button" className="btn-ghost mt-2" disabled={companions.length >= maxCompanions && !companions.some((c) => !c.fullName && !c.documentNumber)}
+              onClick={() => setCompanions((list) => {
+                const blank = list.findIndex((c) => !c.fullName && !c.documentNumber);
+                if (blank >= 0) return list.map((c, index) => index === blank ? { ...c, fullName } : c);
+                return list.length < maxCompanions ? [...list, { ...EMPTY_COMPANION, fullName }] : list;
+              })}>
+              Agregar a {fullName}
+            </button>
+          ))}
           <div className="mt-4 space-y-4">
             {companions.map((c, i) => {
               const set = (patch: Partial<CompanionForm>, key: string) => {
