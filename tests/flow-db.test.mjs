@@ -474,3 +474,23 @@ test("Excel reutiliza la inscripción del mismo titular cuando el portal gana la
     await cleanup(s);
   }
 });
+
+test("lista negra: impide acreditar un QR existente y el bloqueo es por evento", async () => {
+  const blockedEvent = await seed();
+  const otherEvent = await seed();
+  try {
+    const blocked = await invitee(blockedEvent);
+    const other = await invitee(otherEvent, { doc: blocked.doc });
+    const original = await register(blockedEvent, blockedEvent.day, blocked);
+    const allowed = await register(otherEvent, otherEvent.day, other);
+    await pool.query("insert into event_blacklist(event_id, document_number) values ($1,$2)", [blockedEvent.event, blocked.doc]);
+    const check = (reg, day) => pool.query("select check_in($1,$2,true,'{}',null,null,'DOCUMENTO') r", [reg.out_registration_id, day]).then(({ rows }) => rows[0].r);
+    assert.equal((await check(original, blockedEvent.day)).result, "DENIED");
+    const result = await pool.query("select holder_checked_in_at, token from registrations where id=$1", [original.out_registration_id]);
+    assert.deepEqual(result.rows[0], { holder_checked_in_at: null, token: original.out_token });
+    assert.equal((await check(allowed, otherEvent.day)).result, "OK");
+  } finally {
+    await cleanup(blockedEvent);
+    await cleanup(otherEvent);
+  }
+});
