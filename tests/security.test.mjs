@@ -104,3 +104,17 @@ test("Excel distingue SÍ, NO y filas sin respuesta", async () => {
   assert.equal(parseImportConfirmation("", [{ ...yes, name: "" }]).errors.length, 1);
   assert.equal(parseImportConfirmation("", [{ ...yes, status: "Tal vez" }]).errors.length, 1);
 });
+
+test("el portal recupera acompañantes de un Excel ya importado", async () => {
+  const { importedCompanionNames } = await loadHelper("import-confirmation");
+  assert.deepEqual(importedCompanionNames({
+    "NOMBRE Y APELLIDO": "Titular", "NRO DOC ID": "07620981",
+    "INVITADO 1": " Ana  Pérez ", "ACOMPAÑANTE 2": "Luis Pérez",
+    1: "Sí", 2: "NO",
+  }), [
+    { fullName: "Ana Pérez", preselected: true },
+    { fullName: "Luis Pérez", preselected: false },
+  ]);
+  assert.deepEqual(importedCompanionNames({ "INVITADO 1": "Ana Pérez" }), [{ fullName: "Ana Pérez", preselected: true }]);
+  assert.deepEqual(importedCompanionNames({}), []);
+});
