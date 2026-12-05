@@ -53,7 +53,7 @@ const empty = (message: string): ImportResult => ({ ok: false, message, valid: 0
 
 const FIELD_LABELS: Record<string, string> = {
   name: "Nombre", lastName1: "Apellido paterno", lastName2: "Apellido materno", lastNames: "Apellidos", document: "Documento", documentType: "Tipo de documento", code: "Código",
-  email: "Correo", phone: "Celular", company: "Empresa", jobTitle: "Cargo", date: "Fecha de asistencia",
+  email: "Correo", phone: "Celular", company: "Empresa", jobTitle: "Cargo", date: "Fecha de asistencia", companion1: "Invitado 1", companion2: "Invitado 2", confirmation1: "Confirmación 1", confirmation2: "Confirmación 2",
 };
 
 const MAX_ROWS = 5000;
@@ -64,6 +64,10 @@ const PHONE = /^\+?[0-9\s().-]{6,25}$/;
 /** Encabezados reconocidos. Se comparan en forma canónica (ver `canonical`). */
 const aliases: Record<string, string[]> = {
   name: ["nombre", "nombres", "nombre completo", "nombre y apellido", "nombre y apellidos", "nombres y apellido", "nombres y apellidos", "apellidos y nombres", "asistente", "participante", "invitado", "full name", "name", "first name"],
+  companion1: ["invitado 1", "acompañante 1"],
+  companion2: ["invitado 2", "acompañante 2"],
+  confirmation1: ["1", "confirmacion 1"],
+  confirmation2: ["2", "confirmacion 2"],
   lastName1: ["apellido paterno", "primer apellido", "ap paterno", "paterno", "apellido", "last name"],
   lastName2: ["apellido materno", "segundo apellido", "ap materno", "materno"],
   lastNames: ["apellidos"],
@@ -216,6 +220,12 @@ async function parse(fd: FormData) {
     const phone = /[1-9]/.test(phoneRaw) ? phoneRaw : "";
     const dateRaw = get("date");
     const errors: string[] = [];
+    for (const slot of [1, 2]) {
+      if (!mapping[`companion${slot}`] || !mapping[`confirmation${slot}`]) continue;
+      const status = get(`confirmation${slot}`).normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toUpperCase();
+      if (status && status !== "SI" && status !== "NO") errors.push(`Confirmación ${slot}: usa SI o NO`);
+      if (status === "SI" && !get(`companion${slot}`)) errors.push(`Invitado ${slot}: falta el nombre del acompañante confirmado`);
+    }
     let dateText = "";
     let dateId: string | null = null;
     if (dateRaw) {
