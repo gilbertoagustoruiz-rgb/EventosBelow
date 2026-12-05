@@ -2,7 +2,8 @@
 
 import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
-import { pgMessage, query, queryOne } from "@/lib/db";
+import { pgMessage, query, queryOne, transaction } from "@/lib/db";
+import { companionNameKey, importedCompanionNames, limitsCompanionsToBase, unauthorizedCompanion } from "@/lib/import-confirmation";
 import { createRateLimiter } from "@/lib/rate-limit";
 import { companionSchema, documentIssue, flattenErrors } from "@/lib/validation";
 
@@ -19,6 +20,7 @@ const ERRORS: Record<string, string> = {
   TOO_MANY_COMPANIONS: "Ya registraste el máximo de acompañantes permitido para este evento.",
   COMPANION_IS_HOLDER: "El acompañante no puede tener tu mismo documento.",
   COMPANION_DUPLICATE: "Ese acompañante ya está registrado en tu confirmación.",
+  COMPANION_NOT_INVITED: "Solo puedes agregar a una persona de tu invitación que todavía no esté registrada.",
   COMPANION_REQUIRED: "Este evento requiere al menos un acompañante.",
   ALREADY_CHECKED_IN: "Ese acompañante ya ingresó al evento; no se puede quitar.",
   EVENT_CLOSED: "Las confirmaciones de este evento están cerradas.",
@@ -57,7 +59,26 @@ export async function addCompanion(token: string, input: { fullName: string; doc
   if (issue) return { ok: false, fieldErrors: { documentNumber: issue } };
 
   try {
-    await query("select add_companion($1, $2, $3, $4)", [reg.id, c.fullName, c.documentType, c.documentNumber]);
+    const saved = await transaction(async (client) => {
+      const { rows: [base] } = await client.query<{ import_columns: string[]; extra: Record<string, string> }>(
+        `select e.import_columns, coalesce(i.extra, '{}'::jsonb) as extra
+           from registrations r join events e on e.id = r.event_id
+           left join invitees i on i.event_id = r.event_id
+             and i.document_type = r.document_type and i.document_number = r.document_number
+          where r.id = $1 for update of r`, [reg.id],
+      );
+      if (!base) return false;
+      if (limitsCompanionsToBase([...base.import_columns, ...Object.keys(base.extra)])) {
+        const allowed = importedCompanionNames(base.extra).map((person) => person.fullName);
+        const { rows } = await client.query<{ full_name: string }>("select full_name from companions where registration_id = $1", [reg.id]);
+        const alreadyRegistered = new Set(rows.map(({ full_name }) => companionNameKey(full_name)));
+        const available = allowed.filter((name) => !alreadyRegistered.has(companionNameKey(name)));
+        if (unauthorizedCompanion([c.fullName], available) >= 0) return false;
+      }
+      await client.query("select add_companion($1, $2, $3, $4)", [reg.id, c.fullName, c.documentType, c.documentNumber]);
+      return true;
+    });
+    if (!saved) return { ok: false, fieldErrors: { fullName: ERRORS.COMPANION_NOT_INVITED } };
   } catch (err) {
     return fail(err);
   }

@@ -118,3 +118,15 @@ test("el portal recupera acompañantes de un Excel ya importado", async () => {
   assert.deepEqual(importedCompanionNames({ "INVITADO 1": "Ana Pérez" }), [{ fullName: "Ana Pérez", preselected: true }]);
   assert.deepEqual(importedCompanionNames({}), []);
 });
+
+test("la lista del Excel admite cada nombre una sola vez y bloquea nombres ajenos", async () => {
+  const { importedCompanionNames, limitsCompanionsToBase, unauthorizedCompanion } = await loadHelper("import-confirmation");
+  const names = importedCompanionNames({ "Invitado 1": "Ana Pérez", "Acompañante 3": "Luis Pérez" }).map((c) => c.fullName);
+  assert.deepEqual(names, ["Ana Pérez", "Luis Pérez"]);
+  assert.equal(limitsCompanionsToBase(["ACOMPAÑANTE 3"]), true);
+  assert.equal(limitsCompanionsToBase(["Correo", "Nombre"]), false);
+  assert.equal(unauthorizedCompanion(["  ana PEREZ ", "Luis Pérez"], names), -1);
+  assert.equal(unauthorizedCompanion(["Ana Pérez", "Ana Pérez"], names), 1);
+  assert.equal(unauthorizedCompanion(["Ana Pérez", "Otro nombre"], names), 1);
+  assert.equal(unauthorizedCompanion(["Ana Pérez"], []), 0);
+});

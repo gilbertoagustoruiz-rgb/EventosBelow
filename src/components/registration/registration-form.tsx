@@ -41,6 +41,8 @@ export function RegistrationForm({ slug, companionMode, maxCompanions, dates, ti
   const [open, setOpen] = useState(true);
   const minCompanions = companionMode === "REQUIRED" ? 1 : 0;
   const allowCompanions = companionMode !== "NONE" && maxCompanions > 0;
+  const restricted = invitee?.restrictedCompanions ?? false;
+  const companionLimit = restricted ? Math.min(maxCompanions, invitee?.companions.length ?? 0) : maxCompanions;
   const [companions, setCompanions] = useState<CompanionForm[]>(() =>
     Array.from({ length: minCompanions }, () => ({ ...EMPTY_COMPANION })),
   );
@@ -94,7 +96,7 @@ export function RegistrationForm({ slug, companionMode, maxCompanions, dates, ti
         if (res.state === "FOUND") {
           const prefilled = allowCompanions ? res.invitee.companions.filter((c) => c.preselected).slice(0, maxCompanions) : [];
           setCompanions(prefilled.length ? prefilled.map((c) => ({ ...EMPTY_COMPANION, fullName: c.fullName })) :
-            Array.from({ length: minCompanions }, () => ({ ...EMPTY_COMPANION })));
+            Array.from({ length: res.invitee.restrictedCompanions ? 0 : minCompanions }, () => ({ ...EMPTY_COMPANION })));
           setInvitee(res.invitee);
           setDateId(res.invitee.assignedDateId ?? (dates.length === 1 && !closedIds.has(dates[0].id) && (remaining[dates[0].id] ?? 0) > 0 ? dates[0].id : null));
           setErrors({});
@@ -278,7 +280,7 @@ export function RegistrationForm({ slug, companionMode, maxCompanions, dates, ti
               <p className="font-medium">
                 {companions.length === 0 ? "Asistiré solo" : `${companions.length} ${companions.length === 1 ? "acompañante" : "acompañantes"}`}
               </p>
-              <p className="text-slate-500">Máximo {maxCompanions}, con su nombre y documento.</p>
+              <p className="text-slate-500">{restricted ? "Solo puedes registrar a las personas de tu invitación." : `Máximo ${maxCompanions}, con su nombre y documento.`}</p>
             </div>
             <div className="flex items-center gap-2">
               <button type="button" className="btn-ghost size-10 p-0" aria-label="Quitar acompañante"
@@ -287,20 +289,20 @@ export function RegistrationForm({ slug, companionMode, maxCompanions, dates, ti
                 <Minus className="size-4" />
               </button>
               <span className="w-6 text-center font-semibold tabular-nums">{companions.length}</span>
-              <button type="button" className="btn-ghost size-10 p-0" aria-label="Agregar acompañante"
+              {!restricted && <button type="button" className="btn-ghost size-10 p-0" aria-label="Agregar acompañante"
                 disabled={companions.length >= maxCompanions}
                 onClick={() => setCompanions((c) => [...c, { ...EMPTY_COMPANION }])}>
                 <Plus className="size-4" />
-              </button>
+              </button>}
             </div>
           </div>
 
           {invitee.companions.filter((suggestion) => !companions.some((c) => c.fullName === suggestion.fullName)).map(({ fullName }) => (
-            <button key={fullName} type="button" className="btn-ghost mt-2" disabled={companions.length >= maxCompanions && !companions.some((c) => !c.fullName && !c.documentNumber)}
+            <button key={fullName} type="button" className="btn-ghost mt-2" disabled={companions.length >= companionLimit && !companions.some((c) => !c.fullName && !c.documentNumber)}
               onClick={() => setCompanions((list) => {
                 const blank = list.findIndex((c) => !c.fullName && !c.documentNumber);
                 if (blank >= 0) return list.map((c, index) => index === blank ? { ...c, fullName } : c);
-                return list.length < maxCompanions ? [...list, { ...EMPTY_COMPANION, fullName }] : list;
+                return list.length < companionLimit ? [...list, { ...EMPTY_COMPANION, fullName }] : list;
               })}>
               Agregar a {fullName}
             </button>
@@ -316,7 +318,7 @@ export function RegistrationForm({ slug, companionMode, maxCompanions, dates, ti
                   <p className="mb-3 text-sm font-semibold text-slate-700">Acompañante {i + 1}</p>
                   <div className="grid gap-4 sm:grid-cols-2">
                     <Field id={`c${i}-name`} label="Nombre completo" error={errors[`companions.${i}.fullName`]} className="sm:col-span-2">
-                      <input id={`c${i}-name`} className="input" autoComplete="off" value={c.fullName}
+                      <input id={`c${i}-name`} className="input" autoComplete="off" value={c.fullName} readOnly={restricted}
                         onChange={(e) => set({ fullName: e.target.value }, "fullName")} />
                     </Field>
                     <Field id={`c${i}-type`} label="Tipo de documento" error={errors[`companions.${i}.documentType`]}>
