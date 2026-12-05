@@ -35,6 +35,8 @@ import { useScannerGun } from "./use-scanner-gun";
 import { formatClock, formatDayShort, formatTime } from "@/lib/format";
 import type { EventDate } from "@/lib/types";
 
+const NO_RAFFLE_MESSAGE = "NO RECIBEN TICKET DE SORTEO";
+
 type Mode = "scan" | "document" | "search";
 type Method = "QR" | "DOCUMENTO" | "BUSQUEDA";
 const AUTO_RESET_MS = 3500;
@@ -360,7 +362,7 @@ function ResultPanel({
   const view = justCheckedIn
     ? {
         icon: <CheckCircle2 />,
-        title: person?.noRaffle ? "INGRESO AUTORIZADO - SIN TICKET DE SORTEO" : "Ingreso registrado",
+        title: person?.noRaffle ? "Ingreso autorizado" : "Ingreso registrado",
         subtitle: justCheckedIn === 1 ? "Puede pasar" : `Pueden pasar ${justCheckedIn} personas`,
       }
     : {
@@ -431,6 +433,11 @@ function ResultPanel({
             checked={holder}
             onToggle={() => setHolder((v) => !v)}
           />
+          {person.noRaffle && state !== "DENIED" && (
+            <li className="rounded-xl bg-amber-100 px-4 py-3 text-sm font-bold text-amber-950">
+              {NO_RAFFLE_MESSAGE}
+            </li>
+          )}
           {person.details && person.details.length > 0 && (
             <li>
               <dl className="grid grid-cols-2 gap-2 rounded-xl bg-white/10 p-3">
@@ -665,6 +672,7 @@ function SearchPanel({
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium">{p.fullName}</p>
                   {p.blocked && <p className="text-xs font-semibold text-red-400">INGRESO DENEGADO</p>}
+                  {p.noRaffle && !p.blocked && <p className="text-xs font-semibold text-amber-300">{NO_RAFFLE_MESSAGE}</p>}
                   <p className="truncate text-sm text-slate-400">
                     {p.withoutDocument ? "Sin DNI" : `${p.documentType} ${p.documentNumber}`}
                     {p.employeeCode && ` · Cód. ${p.employeeCode}`}
