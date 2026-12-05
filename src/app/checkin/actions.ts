@@ -40,6 +40,8 @@ export interface CheckinPerson {
   /** Invitado de la base aún sin inscripción (evento «solo asistencia»): se inscribe al verificarlo */
   fromBase?: boolean;
   blocked?: boolean;
+  withoutDocument?: boolean;
+  noRaffle?: boolean;
   /** Datos de la base de invitados elegidos para mostrarse al acreditar */
   details?: { label: string; value: string }[];
 }
@@ -90,7 +92,9 @@ function toPerson(r: Row): CheckinPerson {
     id: r.id,
     fullName: r.full_name,
     documentType: r.document_type,
-    documentNumber: r.document_number,
+    documentNumber: r.document_number.startsWith("SD-") ? "" : r.document_number,
+    withoutDocument: r.document_number.startsWith("SD-"),
+    noRaffle: r.document_number.startsWith("SD-L-"),
     employeeCode: r.employee_code,
     email: r.email,
     company: r.company,
@@ -341,7 +345,9 @@ export async function searchRegistrations(input: z.input<typeof searchSchema>): 
     );
     for (const i of base) {
       people.push({
-        id: i.id, fullName: i.full_name, documentType: i.document_type, documentNumber: i.document_number,
+        id: i.id, fullName: i.full_name, documentType: i.document_type,
+        documentNumber: i.document_number.startsWith("SD-") ? "" : i.document_number,
+        withoutDocument: i.document_number.startsWith("SD-"), noRaffle: i.document_number.startsWith("SD-L-"),
         employeeCode: i.employee_code, email: i.email, company: i.company, jobTitle: i.job_title,
         holderCheckedInAt: null, companions: [], eventDateId: i.event_date_id ?? eventDateId ?? "",
         status: "REGISTRADO", fromBase: true, details: i.details, blocked: i.blocked,

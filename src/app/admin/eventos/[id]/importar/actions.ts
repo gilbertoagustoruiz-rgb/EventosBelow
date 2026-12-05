@@ -14,6 +14,7 @@ import { DOCUMENT_TYPES, documentIssue } from "@/lib/validation";
 
 type Row = {
   line: number;
+  sheetName?: string;
   name: string;
   documentType: string;
   document: string;
@@ -176,8 +177,9 @@ async function parse(fd: FormData) {
       blockedDocuments.add(document);
     });
   }
+  const cleaningSheet = book.worksheets.find((sheet) => ["personal limpieza", "limpieza selalima"].includes(canonical(sheet.name)));
   const sheet = book.worksheets.find((sheet) => canonical(sheet.name) === "total trabajadores")
-    ?? book.worksheets.find((sheet) => sheet !== blacklistSheet);
+    ?? book.worksheets.find((sheet) => sheet !== blacklistSheet && sheet !== cleaningSheet);
   if (!sheet || sheet.rowCount < 2) throw Error("El archivo no contiene registros.");
   if (sheet.rowCount > MAX_ROWS + 1) throw Error(`Máximo ${MAX_ROWS.toLocaleString("es-PE")} filas por archivo.`);
 
@@ -333,8 +335,32 @@ async function parse(fd: FormData) {
       confirm: !blockedDocuments.has(document) && wantsConfirmation && confirmationErrors.length === 0 && name.length >= 2,
     });
   }
+  let cleaningCount = 0;
+  if (cleaningSheet) {
+    const headings = cleaningSheet.getRow(1).values as ExcelJS.CellValue[];
+    const nameColumn = headings.findIndex((value, index) => index > 0 && canonicalAliases.name.has(canonical(cell(value))));
+    if (nameColumn < 1) throw Error("No se identificó el nombre en la hoja de personal de limpieza.");
+    if (cleaningSheet.rowCount > MAX_ROWS + 1) throw Error("La hoja de personal de limpieza supera el límite de filas.");
+    const date = eventDates.length === 1 ? eventDates[0] : null;
+    const seen = new Set<string>();
+    cleaningSheet.eachRow((row, index) => {
+      if (index === 1) return;
+      const name = cell(row.getCell(nameColumn).value).replace(/\s+/g, " ");
+      if (name.length < 3) throw Error(`Personal Limpieza, fila ${index}: falta el nombre completo.`);
+      const document = "SD-L-" + createHash("sha256").update(name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase()).digest("hex").slice(0, 24);
+      if (seen.has(document)) throw Error(`Personal Limpieza, fila ${index}: nombre repetido. Revisa el Excel.`);
+      seen.add(document);
+      rows.push({
+        line: index, sheetName: cleaningSheet.name, name, documentType: "", document: "", code: "", email: "", phone: "",
+        company: "", jobTitle: "Personal de limpieza", dateText: date ? showDay(date.event_day) : "", dateId: date?.id ?? null,
+        errors: [], extra: {}, companions: [], confirm: false,
+        save: { name, documentType: "CE", document, code: null, email: null, phone: null, dateId: date?.id ?? null },
+      });
+      cleaningCount++;
+    });
+  }
   if (rows.length === 0) throw Error("El archivo no contiene registros.");
-  return { eventId, rows, columns, blockedDocuments, headers: headerNames.map((h) => h.name) };
+  return { eventId, rows, columns, blockedDocuments, cleaningCount, headers: headerNames.map((h) => h.name) };
 }
 
 /** Marca filas que actualizan invitados existentes y códigos que ya usa otra persona. */
@@ -361,7 +387,7 @@ async function markExisting(eventId: string, rows: Row[], client?: PoolClient) {
 
 export async function previewImport(_: ImportResult, fd: FormData): Promise<ImportResult> {
   try {
-    const { eventId, rows, columns, blockedDocuments } = await parse(fd);
+    const { eventId, rows, columns, blockedDocuments, cleaningCount } = await parse(fd);
     await markExisting(eventId, rows);
     const valid = rows.filter((r) => !r.errors.length);
     const updates = rows.filter((r) => r.exists).length;
@@ -373,7 +399,7 @@ export async function previewImport(_: ImportResult, fd: FormData): Promise<Impo
       .map(({ line, name, documentType, document, code, email, phone, dateText, errors }) => ({ line, name, documentType, document, code, email, phone, dateText, errors }));
     return {
       ok: true,
-      message: (blockedDocuments.size ? `Lista negra: ${blockedDocuments.size} documentos. ` : "") + (issues.length
+      message: (cleaningCount ? `Personal de limpieza sin DNI: ${cleaningCount}. ` : "") + (blockedDocuments.size ? `Lista negra: ${blockedDocuments.size} documentos. ` : "") + (issues.length
         ? "Vista previa lista. Puedes cargar la lista completa (las observaciones se ajustan como se indica) o solo las filas sin observaciones."
         : "Vista previa lista. Todas las filas están correctas."),
       valid: valid.length,
@@ -419,7 +445,7 @@ export async function exportIssues(eventId: string, issues: NonNullable<ImportRe
 
 export async function commitImport(_: ImportResult, fd: FormData): Promise<ImportResult> {
   try {
-    const { eventId, rows, headers, blockedDocuments } = await parse(fd);
+    const { eventId, rows, headers, blockedDocuments, cleaningCount } = await parse(fd);
     const full = fd.get("mode") === "all";
     let selected = 0;
     const repeated = rows.filter((r) => r.save.skip).length;
@@ -511,6 +537,7 @@ export async function commitImport(_: ImportResult, fd: FormData): Promise<Impor
         (full ? (repeated ? ` Repetidos en el Excel (no se cargan): ${repeated}.` : "") : ` Sin cargar por observaciones: ${rows.length - selected}.`) +
         (conflicts ? ` Omitidos por código duplicado: ${conflicts}.` : "") +
         " Inscripciones nuevas: " + confirmed + "." +
+        (cleaningCount ? ` Personal de limpieza disponible por nombre: ${cleaningCount}.` : "") +
         (blockedDocuments.size ? ` Documentos bloqueados del archivo: ${blockedDocuments.size}.` : "") +
         (registrationIssues.length ? " Filas rechazadas al confirmar: " + registrationIssues.length + ". Revisa las observaciones." : ""),
       issues: registrationIssues,
