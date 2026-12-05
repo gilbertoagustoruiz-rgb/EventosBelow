@@ -360,7 +360,7 @@ function ResultPanel({
   const view = justCheckedIn
     ? {
         icon: <CheckCircle2 />,
-        title: "Ingreso registrado",
+        title: person?.noRaffle ? "INGRESO AUTORIZADO - SIN TICKET DE SORTEO" : "Ingreso registrado",
         subtitle: justCheckedIn === 1 ? "Puede pasar" : `Pueden pasar ${justCheckedIn} personas`,
       }
     : {
@@ -424,7 +424,7 @@ function ResultPanel({
           <PersonRow
             icon={<User className="size-4" />}
             name={person.fullName}
-            detail={[`${person.documentType} ${person.documentNumber}`, person.employeeCode && `Cód. ${person.employeeCode}`, person.company].filter(Boolean).join(" · ")}
+            detail={[person.withoutDocument ? "Sin DNI" : `${person.documentType} ${person.documentNumber}`, person.employeeCode && `Cód. ${person.employeeCode}`, person.company].filter(Boolean).join(" · ")}
             checkedAt={person.holderCheckedInAt}
             timezone={timezone}
             selectable={canAct}
@@ -666,7 +666,7 @@ function SearchPanel({
                   <p className="truncate font-medium">{p.fullName}</p>
                   {p.blocked && <p className="text-xs font-semibold text-red-400">INGRESO DENEGADO</p>}
                   <p className="truncate text-sm text-slate-400">
-                    {p.documentType} {p.documentNumber}
+                    {p.withoutDocument ? "Sin DNI" : `${p.documentType} ${p.documentNumber}`}
                     {p.employeeCode && ` · Cód. ${p.employeeCode}`}
                     {p.companions.length > 0 && ` · +${p.companions.length} acompañante${p.companions.length > 1 ? "s" : ""}`}
                   </p>

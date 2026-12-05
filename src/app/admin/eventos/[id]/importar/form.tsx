@@ -139,8 +139,8 @@ export function ImportForm({ eventId }: { eventId: string }) {
                   </thead>
                   <tbody>
                     {preview.preview.map((r) => (
-                      <tr key={r.line} className="border-t border-slate-100">
-                        <td className="p-2">{r.line}</td>
+                      <tr key={`${r.sheetName ?? ""}-${r.line}`} className="border-t border-slate-100">
+                        <td className="p-2">{r.sheetName && `${r.sheetName} · `}{r.line}</td>
                         <td className="p-2">{r.name}</td>
                         <td className="p-2">{r.documentType} {r.document}</td>
                         <td className="p-2">{r.code || "—"}</td>
