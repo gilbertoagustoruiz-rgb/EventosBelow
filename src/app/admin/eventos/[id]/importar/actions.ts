@@ -6,6 +6,7 @@ import ExcelJS from "exceljs";
 import { revalidatePath } from "next/cache";
 import { requireEvent } from "@/lib/auth";
 import { pgCode, pgMessage, query, transaction } from "@/lib/db";
+import { identifyImportSheets } from "@/lib/import-sheets";
 import { parseImportConfirmation } from "@/lib/import-confirmation";
 import { DOCUMENT_TYPES, documentIssue } from "@/lib/validation";
 
@@ -49,6 +50,7 @@ export type ImportResult = {
   imported: number;
   preview: Row[];
   columns?: ColumnReport;
+  sheets?: ReturnType<typeof identifyImportSheets>;
   /** Todas las filas con observaciones (para imprimir o descargar) */
   issues?: Pick<Row, "line" | "name" | "documentType" | "document" | "code" | "email" | "phone" | "dateText" | "errors">[];
   /** Filas que se cargan con la lista completa */
@@ -56,6 +58,12 @@ export type ImportResult = {
 };
 
 const empty = (message: string): ImportResult => ({ ok: false, message, valid: 0, invalid: 0, updates: 0, imported: 0, preview: [] });
+
+class ImportSheetError extends Error {
+  constructor(message: string, readonly sheets: ReturnType<typeof identifyImportSheets>) {
+    super(message);
+  }
+}
 
 const FIELD_LABELS: Record<string, string> = {
   name: "Nombre", lastName1: "Apellido paterno", lastName2: "Apellido materno", lastNames: "Apellidos", document: "Documento", documentType: "Tipo de documento", code: "Código",
@@ -162,7 +170,16 @@ async function parse(fd: FormData) {
   } catch {
     throw Error("No se pudo leer el archivo. Guárdalo como Excel (.xlsx) e inténtalo otra vez.");
   }
-  const blacklistSheet = book.worksheets.find((sheet) => canonical(sheet.name) === "lista negra");
+  const rosterCandidates = book.worksheets.map((sheet) => {
+    const headings = (sheet.getRow(1).values as ExcelJS.CellValue[]).map((value) => canonical(cell(value)));
+    const hasName = headings.some((heading) => ["name", "lastNames", "lastName1"].some((key) => canonicalAliases[key].has(heading)));
+    return hasName && headings.some((heading) => canonicalAliases.document.has(heading) || canonicalAliases.code.has(heading));
+  });
+  const sheets = identifyImportSheets(book.worksheets.map((sheet) => sheet.name), rosterCandidates);
+  const selected = (role: string) => book.worksheets[sheets.findIndex((s) => s.role === role && s.imported)];
+  const sheet = selected("roster");
+  if (!sheet || sheet.rowCount < 2) throw new ImportSheetError("No se encontró un padrón con registros para cargar.", sheets);
+  const blacklistSheet = selected("blacklist");
   const blockedDocuments = new Set<string>();
   if (blacklistSheet) {
     const headings = blacklistSheet.getRow(1).values as ExcelJS.CellValue[];
@@ -177,10 +194,7 @@ async function parse(fd: FormData) {
       blockedDocuments.add(document);
     });
   }
-  const cleaningSheet = book.worksheets.find((sheet) => ["personal limpieza", "limpieza selalima"].includes(canonical(sheet.name)));
-  const sheet = book.worksheets.find((sheet) => canonical(sheet.name) === "total trabajadores")
-    ?? book.worksheets.find((sheet) => sheet !== blacklistSheet && sheet !== cleaningSheet);
-  if (!sheet || sheet.rowCount < 2) throw Error("El archivo no contiene registros.");
+  const cleaningSheet = selected("cleaning");
   if (sheet.rowCount > MAX_ROWS + 1) throw Error(`Máximo ${MAX_ROWS.toLocaleString("es-PE")} filas por archivo.`);
 
   const headers = sheet.getRow(1).values as ExcelJS.CellValue[];
@@ -190,7 +204,7 @@ async function parse(fd: FormData) {
     if (ix > 0) mapping[key] = ix;
   }
   if (!mapping.name && !mapping.lastName1 && !mapping.lastNames) {
-    throw Error("No se identificó la columna Nombre (o Nombres y Apellidos) en la primera fila.");
+    throw new ImportSheetError("No se identificó la columna Nombre (o Nombres y Apellidos) en la primera fila.", sheets);
   }
   // Encabezados únicos (un «Cargo» repetido pasa a «Cargo (2)»), para guardar todas las columnas
   const headerNames: { ix: number; name: string }[] = [];
@@ -330,7 +344,7 @@ async function parse(fd: FormData) {
 
     rows.push({
       extra: { ...extra },
-      line: i, name, documentType, document, code, email, phone,
+      line: i, sheetName: sheet.name, name, documentType, document, code, email, phone,
       company: get("company"), jobTitle: get("jobTitle"), dateText, dateId, errors, save, companions,
       confirm: !blockedDocuments.has(document) && wantsConfirmation && confirmationErrors.length === 0 && name.length >= 2,
     });
@@ -360,7 +374,7 @@ async function parse(fd: FormData) {
     });
   }
   if (rows.length === 0) throw Error("El archivo no contiene registros.");
-  return { eventId, rows, columns, blockedDocuments, cleaningCount, headers: headerNames.map((h) => h.name) };
+  return { eventId, rows, columns, sheets, blockedDocuments, cleaningCount, headers: headerNames.map((h) => h.name) };
 }
 
 /** Marca filas que actualizan invitados existentes y códigos que ya usa otra persona. */
@@ -387,7 +401,7 @@ async function markExisting(eventId: string, rows: Row[], client?: PoolClient) {
 
 export async function previewImport(_: ImportResult, fd: FormData): Promise<ImportResult> {
   try {
-    const { eventId, rows, columns, blockedDocuments, cleaningCount } = await parse(fd);
+    const { eventId, rows, columns, sheets, blockedDocuments, cleaningCount } = await parse(fd);
     await markExisting(eventId, rows);
     const valid = rows.filter((r) => !r.errors.length);
     const updates = rows.filter((r) => r.exists).length;
@@ -408,11 +422,14 @@ export async function previewImport(_: ImportResult, fd: FormData): Promise<Impo
       imported: 0,
       preview: rows.slice(0, 200),
       columns,
+      sheets,
       issues,
       total: rows.filter((r) => !r.save.skip).length,
     };
   } catch (e) {
-    return empty(e instanceof Error ? e.message : "No se pudo leer el Excel.");
+    const result = empty(e instanceof Error ? e.message : "No se pudo leer el Excel.");
+    if (e instanceof ImportSheetError) result.sheets = e.sheets;
+    return result;
   }
 }
 
