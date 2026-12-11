@@ -23,10 +23,12 @@ export function identifyImportSheets(names: string[], rosterCandidates: boolean[
   const roster = namedRoster >= 0 ? namedRoster : roles.length === 1 ? roles.indexOf("unknown") : inferredRoster;
   const blacklist = roles.indexOf("blacklist");
   const cleaning = roles.indexOf("cleaning");
+  const confirmed = roles.indexOf("confirmed");
   return names.map((name, index) => ({
     name,
     role: index === roster ? "roster" as const : roles[index],
-    imported: index === roster || index === blacklist || index === cleaning,
+    // «Confirmados» marca quiénes del padrón confirmaron: solo se usa si hay padrón
+    imported: index === roster || index === blacklist || index === cleaning || (index === confirmed && roster >= 0),
     inferred: index === roster && namedRoster < 0,
   }));
 }

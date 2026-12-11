@@ -77,7 +77,8 @@ const SELECT = `
                      join invitees i on i.id = r.invitee_id
                      cross join unnest(e.checkin_fields) with ordinality as f(h, n)
                     where e.id = r.event_id and coalesce(invitee_field(i, f.h), '') <> ''), '[]') as details,
-         event_document_blocked(r.event_id, r.document_number) as blocked
+         event_document_blocked(r.event_id, r.document_number) as blocked,
+         coalesce((select i.no_raffle from invitees i where i.id = r.invitee_id), false) as no_raffle
     from registrations r`;
 
 type Row = Pick<
@@ -93,7 +94,7 @@ type Row = Pick<
   | "job_title"
   | "holder_checked_in_at"
   | "status"
-> & { blocked: boolean; companions: CheckinCompanion[]; details: { label: string; value: string }[] };
+> & { blocked: boolean; no_raffle: boolean; companions: CheckinCompanion[]; details: { label: string; value: string }[] };
 
 function toPerson(r: Row): CheckinPerson {
   return {
@@ -102,7 +103,7 @@ function toPerson(r: Row): CheckinPerson {
     documentType: r.document_type,
     documentNumber: r.document_number.startsWith("SD-") ? "" : r.document_number,
     withoutDocument: r.document_number.startsWith("SD-"),
-    noRaffle: r.document_number.startsWith("SD-L-"),
+    noRaffle: r.no_raffle || r.document_number.startsWith("SD-L-"),
     employeeCode: r.employee_code,
     email: r.email,
     company: r.company,
@@ -279,9 +280,9 @@ async function previewFromBase(eventId: string, eventDateId: string, inviteeId: 
   const i = await queryOne<{
     id: string; full_name: string; document_type: string; document_number: string; employee_code: string | null;
     email: string | null; company: string | null; job_title: string | null; event_date_id: string | null;
-    details: { label: string; value: string }[]; event_day: string | null; full: boolean;
+    details: { label: string; value: string }[]; event_day: string | null; full: boolean; no_raffle: boolean;
   }>(
-    `select i.id, i.full_name, i.document_type, i.document_number, i.employee_code, i.email, i.company, i.job_title, i.event_date_id,
+    `select i.id, i.full_name, i.document_type, i.document_number, i.employee_code, i.email, i.company, i.job_title, i.event_date_id, i.no_raffle,
             ${DETAILS_OF_INVITEE} as details,
             (select event_day from event_dates where id = i.event_date_id) as event_day,
             (select registered_count >= capacity from event_dates where id = coalesce(i.event_date_id, $3)) as full
@@ -292,7 +293,7 @@ async function previewFromBase(eventId: string, eventDateId: string, inviteeId: 
   const person: CheckinPerson = {
     id: i.id, fullName: i.full_name, documentType: i.document_type,
     documentNumber: i.document_number.startsWith("SD-") ? "" : i.document_number,
-    withoutDocument: i.document_number.startsWith("SD-"), noRaffle: i.document_number.startsWith("SD-L-"),
+    withoutDocument: i.document_number.startsWith("SD-"), noRaffle: i.no_raffle || i.document_number.startsWith("SD-L-"),
     employeeCode: i.employee_code, email: i.email, company: i.company, jobTitle: i.job_title,
     holderCheckedInAt: null, companions: [], eventDateId: i.event_date_id ?? eventDateId,
     status: "REGISTRADO", fromBase: true, details: i.details,
@@ -376,8 +377,9 @@ export async function searchRegistrations(input: z.input<typeof searchSchema>): 
       email: string | null; company: string | null; job_title: string | null; event_date_id: string | null;
       details: { label: string; value: string }[];
       blocked: boolean;
+      no_raffle: boolean;
     }>(
-      `select i.id, i.full_name, i.document_type, i.document_number, i.employee_code, i.email, i.company, i.job_title, i.event_date_id,
+      `select i.id, i.full_name, i.document_type, i.document_number, i.employee_code, i.email, i.company, i.job_title, i.event_date_id, i.no_raffle,
               event_document_blocked(i.event_id, i.document_number) as blocked,
               ${DETAILS_OF_INVITEE} as details
          from invitees i
@@ -394,7 +396,7 @@ export async function searchRegistrations(input: z.input<typeof searchSchema>): 
       people.push({
         id: i.id, fullName: i.full_name, documentType: i.document_type,
         documentNumber: i.document_number.startsWith("SD-") ? "" : i.document_number,
-        withoutDocument: i.document_number.startsWith("SD-"), noRaffle: i.document_number.startsWith("SD-L-"),
+        withoutDocument: i.document_number.startsWith("SD-"), noRaffle: i.no_raffle || i.document_number.startsWith("SD-L-"),
         employeeCode: i.employee_code, email: i.email, company: i.company, jobTitle: i.job_title,
         holderCheckedInAt: null, companions: [], eventDateId: i.event_date_id ?? eventDateId ?? "",
         status: "REGISTRADO", fromBase: true, details: i.details, blocked: i.blocked,

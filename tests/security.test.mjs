@@ -136,10 +136,10 @@ test("la vista previa conserva los nombres y detecta las hojas aunque cambien de
   const sheets = identifyImportSheets(["Confirmados", "ÍTEMS EXTRA", "Lista negra", "Personal Limpieza", "Padrón general"]);
   assert.deepEqual(sheets.map(({ name }) => name), ["Confirmados", "ÍTEMS EXTRA", "Lista negra", "Personal Limpieza", "Padrón general"]);
   assert.deepEqual(sheets.map(({ role, imported }) => [role, imported]), [
-    ["confirmed", false], ["unknown", false], ["blacklist", true], ["cleaning", true], ["roster", true],
+    ["confirmed", true], ["unknown", false], ["blacklist", true], ["cleaning", true], ["roster", true],
   ]);
   assert.equal(identifyImportSheets(["Base Diciembre"])[0].inferred, true);
   assert.equal(identifyImportSheets(["Confirmados"])[0].imported, false);
   const inferred = identifyImportSheets(["Notas", "Base Diciembre", "Confirmados"], [false, true, true]);
-  assert.deepEqual(inferred.map(({ imported }) => imported), [false, true, false]);
+  assert.deepEqual(inferred.map(({ imported }) => imported), [false, true, true]);
 });

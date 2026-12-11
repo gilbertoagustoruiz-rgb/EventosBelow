@@ -7,7 +7,7 @@ import { commitImport, exportIssues, previewImport, type ImportResult } from "./
 
 const SHEET_LABELS = {
   roster: "Padrón principal", blacklist: "Lista negra", cleaning: "Personal de limpieza",
-  confirmed: "Confirmados · Importación pendiente", unknown: "Sin regla de importación",
+  confirmed: "Confirmados (se inscriben)", unknown: "Sin regla de importación",
 };
 
 type Issues = NonNullable<ImportResult["issues"]>;
@@ -167,7 +167,10 @@ export function ImportForm({ eventId }: { eventId: string }) {
                         <td className="p-2">{r.code || "—"}</td>
                         <td className="p-2 whitespace-nowrap">{r.dateText || "—"}</td>
                         <td className="p-2">{r.email || "—"}</td>
-                        <td className="p-2">{r.confirm ? (r.companions.map((c) => c.full_name).join(", ") || "Titular confirmado") : "—"}</td>
+                        <td className="p-2">
+                          {r.confirm ? (r.companions.map((c) => c.full_name).join(", ") || "Confirmado") : "—"}
+                          {r.noRaffle && <span className="block text-amber-700">Limpieza · sin sorteo</span>}
+                        </td>
                         <td className={`p-2 ${r.errors.length ? "text-amber-700" : "text-emerald-700"}`}>{r.errors.join("; ") || (r.exists ? "Actualiza" : "Nuevo")}</td>
                       </tr>
                     ))}
