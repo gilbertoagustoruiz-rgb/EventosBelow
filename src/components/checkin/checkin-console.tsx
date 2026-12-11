@@ -167,8 +167,10 @@ export function CheckinConsole({ eventId, accessKey, eventName, timezone, dates,
 
   const onCheckIn = (holder: boolean, companionIds: string[]) => {
     if (!result?.person) return;
-    const registrationId = result.person.id;
-    run(() => performCheckIn({ eventId, key, eventDateId: dateId, registrationId, holder, companionIds, method }));
+    const p = result.person;
+    // Invitado de la base (solo asistencia): se inscribe recién al confirmar el ingreso
+    const target = p.fromBase ? { inviteeId: p.id } : { registrationId: p.id };
+    run(() => performCheckIn({ eventId, key, eventDateId: dateId, ...target, holder, companionIds, method }));
   };
 
   const switchMode = (m: Mode) => {
@@ -354,7 +356,7 @@ function ResultPanel({
   // Selección: por defecto todas las personas pendientes
   const [holder, setHolder] = useState(Boolean(person && !person.holderCheckedInAt));
   const [selected, setSelected] = useState<Set<string>>(
-    () => new Set(person?.companions.filter((c) => !c.checkedInAt).map((c) => c.id) ?? []),
+    () => new Set(person?.companions.filter((c) => !c.checkedInAt && !c.blocked).map((c) => c.id) ?? []),
   );
   const count = (holder ? 1 : 0) + selected.size;
 
@@ -455,10 +457,14 @@ function ResultPanel({
               key={c.id}
               icon={<UserPlus className="size-4" />}
               name={c.fullName}
-              detail={`Acompañante ${i + 1} · ${c.documentType} ${c.documentNumber}`}
+              detail={
+                c.blocked
+                  ? `Acompañante ${i + 1} · INGRESO DENEGADO`
+                  : `Acompañante ${i + 1}${c.documentNumber ? ` · ${c.documentType ?? ""} ${c.documentNumber}` : " · Sin DNI registrado"}`
+              }
               checkedAt={c.checkedInAt}
               timezone={timezone}
-              selectable={canAct}
+              selectable={canAct && !c.blocked}
               checked={selected.has(c.id)}
               onToggle={() =>
                 setSelected((s) => {

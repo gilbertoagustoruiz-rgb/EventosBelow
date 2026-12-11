@@ -18,6 +18,7 @@ const RESULT: Record<string, { label: string; tone: string }> = {
   FECHA_INCORRECTA: { label: "Otra fecha", tone: "bg-amber-50 text-amber-800" },
   CANCELADO: { label: "Cancelado", tone: "bg-red-50 text-red-700" },
   NO_ENCONTRADO: { label: "No encontrado", tone: "bg-slate-100 text-slate-600" },
+  DENEGADO: { label: "Denegado (lista negra)", tone: "bg-red-50 text-red-700" },
 };
 const METHOD: Record<string, string> = { QR: "QR", DOCUMENTO: "DNI/código", BUSQUEDA: "Nombre" };
 
@@ -81,7 +82,7 @@ export default async function DashboardPage({
       `select l.employee_id, coalesce(e.full_name, 'Enlace general') as name, e.profile::text as profile,
               count(*) filter (where l.result = 'INGRESO')::int as ingresos,
               coalesce(sum(l.persons) filter (where l.result = 'INGRESO'), 0)::int as persons,
-              count(*) filter (where l.result in ('YA_INGRESO', 'FECHA_INCORRECTA', 'CANCELADO'))::int as alerts,
+              count(*) filter (where l.result in ('YA_INGRESO', 'FECHA_INCORRECTA', 'CANCELADO', 'DENEGADO'))::int as alerts,
               count(*) filter (where l.result = 'NO_ENCONTRADO')::int as not_found,
               max(l.created_at) as last_at
          from checkin_log l left join employees e on e.id = l.employee_id

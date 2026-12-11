@@ -41,8 +41,11 @@ export type ConfirmResult =
   | { ok: true; token: string; already?: boolean }
   | { ok: false; code: string; message: string; fieldErrors?: Record<string, string> };
 
-const lookups = createRateLimiter(20, 10 * 60_000);
-const confirms = createRateLimiter(10, 10 * 60_000);
+// Por IP: muchos trabajadores comparten la misma IP (red de la empresa), por eso el margen es amplio
+const lookups = createRateLimiter(60, 10 * 60_000);
+const confirms = createRateLimiter(30, 10 * 60_000);
+
+const BLOCKED_MESSAGE = "No es posible confirmar tu asistencia en línea. Comunícate con el organizador del evento.";
 
 const DB_ERRORS: Record<string, string> = {
   SOLD_OUT: "Se agotaron los cupos para este día mientras confirmabas. Elige otro día.",
@@ -96,6 +99,10 @@ async function findInvitee(eventId: string, code: string) {
   );
 }
 
+async function isBlocked(eventId: string, document: string) {
+  return Boolean(await queryOne("select 1 where event_document_blocked($1, $2)", [eventId, document]));
+}
+
 async function activeRegistration(eventId: string, inv: InviteeRow) {
   return queryOne<{ id: string; token: string }>(
     `select id, token from registrations
@@ -130,6 +137,9 @@ export async function lookupInvitee(slug: string, value: string): Promise<Lookup
       message: "No encontramos ese documento o código en la lista de invitados. Verifícalo o comunícate con el organizador.",
     };
   }
+
+  // Lista negra: no puede confirmar (el detalle no se revela)
+  if (await isBlocked(event.id, inv.document_number)) return { state: "NOT_FOUND", message: BLOCKED_MESSAGE };
 
   // Ya confirmó: se le vuelve a mostrar su ticket
   const existing = await activeRegistration(event.id, inv);
@@ -179,6 +189,16 @@ export async function confirmRegistration(slug: string, input: ConfirmationInput
     [d.inviteeId, ctx.event_id],
   );
   if (!inv) return { ok: false, code: "NOT_INVITED", message: DB_ERRORS.NOT_INVITED };
+  if (await isBlocked(ctx.event_id, inv.document_number)) return { ok: false, code: "BLOCKED", message: BLOCKED_MESSAGE };
+  const blockedCompanion = (
+    await Promise.all(d.companions.map((c) => isBlocked(ctx.event_id, c.documentNumber)))
+  ).indexOf(true);
+  if (blockedCompanion >= 0) {
+    return {
+      ok: false, code: "BLOCKED", message: "Uno de tus acompañantes no puede registrarse. Comunícate con el organizador.",
+      fieldErrors: { [`companions.${blockedCompanion}.documentNumber`]: "Este acompañante no puede registrarse" },
+    };
+  }
 
   // Correo y celular solo si vienen en la base (el formulario público no los pide)
   const email = inv.email;

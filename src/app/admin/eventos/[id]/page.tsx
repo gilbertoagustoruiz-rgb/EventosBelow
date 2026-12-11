@@ -18,6 +18,7 @@ import { cancelRegistration, regenerateCheckinKey } from "@/app/admin/actions";
 import type { EventDate, Registration } from "@/lib/types";
 import { SeatingMapUpload } from "@/components/admin/seating-map-upload";
 import { CheckinFields } from "@/components/admin/checkin-fields";
+import { BlacklistManager } from "@/components/admin/blacklist-manager";
 
 export const dynamic = "force-dynamic";
 
@@ -48,6 +49,15 @@ export default async function EventAdminPage({ params, searchParams }: Props) {
     ...BUILTIN.filter((b) => (filled?.[b.key] ?? 0) > 0 || event.checkin_fields?.includes(b.key)).map(({ key, label }) => ({ key, label })),
     ...(event.import_columns ?? []).map((h) => ({ key: h, label: h })),
   ];
+  const blacklist = (
+    await query<{ document: string; name: string | null }>(
+      `select b.document_number as document,
+              (select string_agg(distinct i.full_name, ' / ') from invitees i
+                where i.event_id = b.event_id and i.document_number = b.document_number) as name
+         from event_blacklist b where b.event_id = $1 order by b.document_number`,
+      [id],
+    )
+  );
   const sampleInvitee = fieldOptions.length
     ? await queryOne<{ sample: Record<string, string> }>(
         `select (select json_object_agg(k, coalesce(invitee_field(i, k), '')) from unnest($2::text[]) k) as sample
@@ -244,6 +254,16 @@ export default async function EventAdminPage({ params, searchParams }: Props) {
           selected={event.checkin_fields ?? []}
           sample={sampleInvitee?.sample ?? null}
         />
+      </section>
+
+      {/* Lista negra ------------------------------------------------------------------ */}
+      <section id="lista-negra" className="card p-4 sm:p-6">
+        <h2 className="text-lg font-semibold">Lista negra</h2>
+        <p className="mb-4 mt-1 text-sm text-slate-500">
+          Documentos que no pueden ingresar: en acreditación aparecen como «Ingreso denegado». También se cargan con la hoja
+          «Lista negra» del Excel.
+        </p>
+        <BlacklistManager eventId={event.id} entries={blacklist} />
       </section>
 
       <EventStaff eventId={event.id} staff={staff} candidates={candidates} canManageSupervisors />

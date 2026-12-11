@@ -43,7 +43,7 @@ export function ResetEvent({
         <div className="grid gap-3 sm:grid-cols-2">
           {[
             { value: "registros", title: "Solo confirmaciones e ingresos", hint: "Borra confirmaciones, acompañantes e ingresos. La base de invitados queda cargada." },
-            { value: "todo", title: "Todo, incluida la base de invitados", hint: "Además borra la base, para volver a cargar el Excel definitivo." },
+            { value: "todo", title: "Todo, incluida la base de invitados", hint: "Además borra la base y la lista negra, para volver a cargar el Excel definitivo." },
           ].map((o) => (
             <label key={o.value} className={`flex cursor-pointer gap-3 rounded-xl border-2 p-4 ${scope === o.value ? "border-red-400 bg-red-50/50" : "border-slate-200"}`}>
               <input type="radio" name="scope" value={o.value} checked={scope === o.value} onChange={() => setScope(o.value as typeof scope)} className="mt-1" />

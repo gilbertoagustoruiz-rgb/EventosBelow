@@ -146,7 +146,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     [id, dateFilter],
   );
   const RESULT: Record<string, string> = {
-    INGRESO: "Ingreso", YA_INGRESO: "Ya había ingresado", FECHA_INCORRECTA: "Otra fecha", CANCELADO: "Cancelado", NO_ENCONTRADO: "No encontrado",
+    INGRESO: "Ingreso", YA_INGRESO: "Ya había ingresado", FECHA_INCORRECTA: "Otra fecha", CANCELADO: "Cancelado", NO_ENCONTRADO: "No encontrado", DENEGADO: "Denegado (lista negra)",
   };
   const logSheet = wb.addWorksheet("Bitácora");
   logSheet.columns = [
