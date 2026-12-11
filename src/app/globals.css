@@ -55,6 +55,20 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); }
   @apply rounded-2xl border border-slate-200/80 bg-white shadow-sm;
 }
 
+/* Tarjeta de acreditación en color claro (celeste o amarillo): textos y fondos translúcidos oscuros */
+[data-tone="light"] .text-white\/90,
+[data-tone="light"] .text-white\/85 { color: rgb(15 23 42 / 0.85); }
+[data-tone="light"] .text-white\/75 { color: rgb(15 23 42 / 0.72); }
+[data-tone="light"] .text-white\/60 { color: rgb(15 23 42 / 0.6); }
+[data-tone="light"] .text-white { color: inherit; }
+[data-tone="light"] .bg-white\/10,
+[data-tone="light"] .bg-white\/15 { background-color: rgb(15 23 42 / 0.07); }
+[data-tone="light"] .hover\:bg-white\/15:hover,
+[data-tone="light"] .hover\:bg-white\/25:hover { background-color: rgb(15 23 42 / 0.12); }
+[data-tone="light"] .accent-white { accent-color: #0f172a; }
+[data-tone="light"] .bg-slate-950\/25 { background-color: rgb(15 23 42 / 0.06); }
+[data-tone="light"] .btn.text-white { color: #fff; }
+
 @media print {
   .no-print {
     display: none !important;

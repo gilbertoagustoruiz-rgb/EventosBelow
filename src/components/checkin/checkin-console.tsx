@@ -398,11 +398,17 @@ function ResultPanel({
       }[state];
 
   const canAct = state === "VALID" && !justCheckedIn;
+  // Acceso válido: amarillo claro si no recibe ticket de sorteo, celeste si recibe ticket
+  const tone = ok ? (person?.noRaffle ? "amber" : "sky") : "red";
 
   return (
     <section
       aria-live="assertive"
-      className={["overflow-hidden rounded-2xl ring-2", ok ? "bg-emerald-600 ring-emerald-400" : "bg-red-600 ring-red-400"].join(" ")}
+      data-tone={tone === "red" ? undefined : "light"}
+      className={[
+        "overflow-hidden rounded-2xl ring-2",
+        tone === "amber" ? "bg-amber-100 text-amber-950 ring-amber-300" : tone === "sky" ? "bg-sky-100 text-sky-950 ring-sky-300" : "bg-red-600 ring-red-400",
+      ].join(" ")}
     >
       <div className="flex items-start gap-3 p-5">
         <span className="[&>svg]:size-12">{view.icon}</span>
@@ -436,7 +442,7 @@ function ResultPanel({
             onToggle={() => setHolder((v) => !v)}
           />
           {person.noRaffle && state !== "DENIED" && (
-            <li className="rounded-xl bg-amber-100 px-4 py-3 text-sm font-bold text-amber-950">
+            <li className="rounded-xl bg-amber-400 px-4 py-3 text-center text-base font-extrabold text-amber-950">
               {NO_RAFFLE_MESSAGE}
             </li>
           )}
@@ -502,13 +508,13 @@ function ResultPanel({
           <button
             onClick={() => onCheckIn(holder, [...selected])}
             disabled={busy || count === 0}
-            className="btn w-full bg-white py-3.5 text-base text-emerald-800 hover:bg-emerald-50 disabled:opacity-60"
+            className={`btn w-full py-3.5 text-base text-white disabled:opacity-60 ${tone === "amber" ? "bg-amber-700 hover:bg-amber-800" : "bg-sky-700 hover:bg-sky-800"}`}
           >
             {busy ? <Loader2 className="size-5 animate-spin" /> : <Users className="size-5" />}
             {count === 0 ? "Selecciona quién ingresa" : count === 1 ? "Confirmar ingreso" : `Confirmar ingreso de ${count} personas`}
           </button>
         ) : (
-          <button onClick={onClose} className="btn w-full bg-white/15 py-3 text-white hover:bg-white/25">
+          <button onClick={onClose} className={`btn w-full py-3 text-white ${tone === "red" ? "bg-white/15 hover:bg-white/25" : "bg-slate-900 hover:bg-slate-800"}`}>
             {justCheckedIn ? "Acreditar a otra persona" : "Volver"}
           </button>
         )}
