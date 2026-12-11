@@ -398,6 +398,8 @@ function ResultPanel({
       }[state];
 
   const canAct = state === "VALID" && !justCheckedIn;
+  // Al cerrar un registro válido sin confirmar, se pregunta qué hacer
+  const [askClose, setAskClose] = useState(false);
   // Acceso válido: amarillo claro si no recibe ticket de sorteo, celeste si recibe ticket
   const tone = ok ? (person?.noRaffle ? "amber" : "sky") : "red";
 
@@ -424,7 +426,12 @@ function ResultPanel({
             <p className="mt-0.5 text-white/90">{view.subtitle}</p>
           )}
         </div>
-        <button onClick={onClose} disabled={busy} aria-label="Cerrar resultado" className="grid size-11 place-items-center rounded-full hover:bg-white/15 disabled:opacity-50">
+        <button
+          onClick={() => (canAct && count > 0 ? setAskClose(true) : onClose())}
+          disabled={busy}
+          aria-label="Cerrar resultado"
+          className="grid size-11 place-items-center rounded-full hover:bg-white/15 disabled:opacity-50"
+        >
           <X className="size-5" />
         </button>
       </div>
@@ -519,6 +526,43 @@ function ResultPanel({
           </button>
         )}
       </div>
+      {askClose && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="close-confirm-title"
+          className="fixed inset-0 z-50 grid place-items-center bg-slate-950/80 p-4"
+          onKeyDown={(e) => e.key === "Escape" && setAskClose(false)}
+        >
+          <div className="w-full max-w-sm space-y-4 rounded-2xl bg-white p-5 text-slate-900 shadow-xl">
+            <div>
+              <h3 id="close-confirm-title" className="text-lg font-bold">¿Estás seguro de cancelar?</h3>
+              <p className="mt-1 text-sm text-slate-600">
+                {person?.fullName ?? "Esta persona"} aún no tiene registrado su ingreso.
+              </p>
+            </div>
+            <button
+              autoFocus
+              type="button"
+              disabled={busy}
+              onClick={() => { setAskClose(false); onCheckIn(holder, [...selected]); }}
+              className="btn w-full bg-emerald-600 py-3 text-base text-white hover:bg-emerald-700"
+            >
+              <CheckCircle2 className="size-5" /> Confirmar asistencia al evento
+            </button>
+            <button
+              type="button"
+              onClick={() => { setAskClose(false); onClose(); }}
+              className="btn w-full border border-red-300 bg-white py-3 text-base text-red-700 hover:bg-red-50"
+            >
+              <X className="size-5" /> Cancelar asistencia al evento
+            </button>
+            <button type="button" onClick={() => setAskClose(false)} className="w-full text-center text-sm text-slate-500 underline">
+              Volver a la tarjeta
+            </button>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
