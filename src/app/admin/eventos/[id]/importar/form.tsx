@@ -1,14 +1,57 @@
 "use client";
 
-import { startTransition, useActionState, useState } from "react";
+import { startTransition, useActionState, useEffect, useState } from "react";
 import Link from "next/link";
 import { AlertCircle, CheckCircle2, Download, FileSpreadsheet, Loader2, Printer, Upload, Users } from "lucide-react";
-import { commitImport, exportIssues, previewImport, type ImportResult } from "./actions";
+import { commitImport, exportIssues, previewImport, type ImportResult, type SheetConfig, type SheetUse } from "./actions";
 
-const SHEET_LABELS = {
-  roster: "Padrón principal", blacklist: "Lista negra", cleaning: "Personal de limpieza",
-  confirmed: "Confirmados (se inscriben)", unknown: "Sin regla de importación",
-};
+const USES: { value: SheetUse; label: string; hint: string }[] = [
+  { value: "invitados", label: "Invitados", hint: "Se cargan a la base del evento" },
+  { value: "confirmados", label: "Confirmados", hint: "Se cargan y quedan inscritos (confirmaron asistencia)" },
+  { value: "lista_negra", label: "Lista negra", hint: "Sus documentos no podrán ingresar" },
+  { value: "omitir", label: "No cargar", hint: "Se ignora esta hoja" },
+];
+
+/** Opciones de cada hoja: uso y ticket de sorteo. */
+function SheetOptions({ sheets, onChange }: { sheets: SheetConfig[]; onChange: (s: SheetConfig[]) => void }) {
+  const set = (i: number, patch: Partial<SheetConfig>) => onChange(sheets.map((s, x) => (x === i ? { ...s, ...patch } : s)));
+  return (
+    <section className="rounded-xl border border-slate-200 p-3 text-sm" aria-label="Hojas del Excel">
+      <h2 className="font-medium text-slate-700">Hojas del Excel</h2>
+      <p className="text-xs text-slate-500">Elige qué hacer con cada hoja. Una persona que aparece en varias hojas se une en un solo registro.</p>
+      <ul className="mt-2 divide-y divide-slate-100">
+        {sheets.map((sheet, i) => (
+          <li key={sheet.name} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2.5">
+            <div className="min-w-40 flex-1">
+              <p className="font-medium">{sheet.name}</p>
+              <p className="text-xs text-slate-500">
+                {sheet.rows ?? 0} filas{sheet.recognized === false && " · sin columnas de nombre o documento reconocidas"}
+              </p>
+            </div>
+            <label className="flex items-center gap-2">
+              <span className="text-slate-500">Uso</span>
+              <select
+                className="input w-44 py-1.5"
+                value={sheet.use}
+                title={USES.find((u) => u.value === sheet.use)?.hint}
+                onChange={(e) => set(i, { use: e.target.value as SheetUse })}
+              >
+                {USES.map((u) => <option key={u.value} value={u.value}>{u.label}</option>)}
+              </select>
+            </label>
+            <label className={`flex items-center gap-2 ${sheet.use === "invitados" || sheet.use === "confirmados" ? "" : "invisible"}`}>
+              <span className="text-slate-500">Ticket de sorteo</span>
+              <select className="input w-24 py-1.5" value={sheet.ticket ? "si" : "no"} onChange={(e) => set(i, { ticket: e.target.value === "si" })}>
+                <option value="si">Sí</option>
+                <option value="no">No</option>
+              </select>
+            </label>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 type Issues = NonNullable<ImportResult["issues"]>;
 
@@ -69,19 +112,31 @@ export function ImportForm({ eventId }: { eventId: string }) {
   const [analyzed, setAnalyzed] = useState(false);
   const [committed, setCommitted] = useState(false);
   const [mode, setMode] = useState<"all" | "valid">("all");
+  // Opciones de las hojas: llegan con la vista previa y el usuario las cambia
+  const [sheets, setSheets] = useState<SheetConfig[] | null>(null);
+  const [dirty, setDirty] = useState(false);
+  useEffect(() => {
+    if (preview.sheets) {
+      setSheets(preview.sheets);
+      setDirty(false);
+    }
+  }, [preview]);
 
-  function submit(action: (fd: FormData) => void, m?: "all" | "valid") {
+  function submit(action: (fd: FormData) => void, m?: "all" | "valid", config = sheets) {
     if (!file) return;
     const fd = new FormData();
     fd.set("eventId", eventId);
     fd.set("file", file);
     if (m) fd.set("mode", m);
+    if (config) fd.set("sheets", JSON.stringify(config.map(({ name, use, ticket }) => ({ name, use, ticket }))));
     startTransition(() => action(fd));
   }
 
   const reset = () => {
     setAnalyzed(false);
     setCommitted(false);
+    setSheets(null);
+    setDirty(false);
   };
 
   return (
@@ -94,11 +149,12 @@ export function ImportForm({ eventId }: { eventId: string }) {
       <p className="text-sm text-slate-600">
         La primera fila debe tener los encabezados. Se reconocen <b>Nombre</b> (o Nombres + Apellido paterno/materno),{" "}
         <b>DNI/Documento</b>, <b>Código</b> (Id RH…), <b>Fecha de asistencia</b>, Tipo de documento, Correo, Celular, Empresa y
-        Cargo. Correo y celular son opcionales. Si el documento ya está en la base, se actualizan sus datos. Las filas con
-        observaciones se pueden cargar igual: verás cómo se ajusta cada una.
+        Cargo. Correo y celular son opcionales. Si el documento ya está en la base, se actualizan sus datos. Al analizar,
+        eliges qué hacer con cada hoja del Excel (invitados, confirmados, lista negra o no cargar) y si sus personas reciben
+        ticket de sorteo.
       </p>
 
-      <button type="button" disabled={!file || previewPending} className="btn-dark" onClick={() => { setAnalyzed(true); setCommitted(false); submit(previewAction); }}>
+      <button type="button" disabled={!file || previewPending} className="btn-dark" onClick={() => { setAnalyzed(true); setCommitted(false); submit(previewAction, undefined, null); }}>
         {previewPending ? <Loader2 className="size-4 animate-spin" /> : <FileSpreadsheet className="size-4" />}
         {previewPending ? "Analizando…" : "Analizar Excel y mostrar vista previa"}
       </button>
@@ -108,21 +164,18 @@ export function ImportForm({ eventId }: { eventId: string }) {
           <p role="status" className={`rounded-xl p-3 text-sm ${preview.ok && !preview.message.startsWith("Atención") ? "bg-slate-50 text-slate-700" : "bg-amber-50 text-amber-800"}`}>
             {preview.message}
           </p>
-          {preview.sheets && preview.sheets.length > 0 && (
-            <section className="rounded-xl border border-slate-200 p-3 text-sm" aria-label="Hojas del Excel">
-              <h2 className="font-medium text-slate-700">Hojas del Excel</h2>
-              <ul className="mt-2 divide-y divide-slate-100">
-                {preview.sheets.map((sheet) => (
-                  <li key={sheet.name} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2">
-                    <span className="font-medium">{sheet.name}</span>
-                    <span className={preview.ok && sheet.imported ? "text-emerald-700" : "text-slate-600"}>
-                      {SHEET_LABELS[sheet.role]}{sheet.inferred && " · Detectado por formato"}
-                      {preview.ok && sheet.imported ? " · Se carga" : " · Omitida"}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </section>
+          {sheets && sheets.length > 0 && (
+            <>
+              <SheetOptions sheets={sheets} onChange={(next) => { setSheets(next); setDirty(true); }} />
+              {dirty && (
+                <div className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                  Cambiaste las opciones de las hojas.
+                  <button type="button" className="btn-dark py-1.5" onClick={() => submit(previewAction)}>
+                    Aplicar y actualizar vista previa
+                  </button>
+                </div>
+              )}
+            </>
           )}
           {preview.ok && (
             <>
@@ -177,7 +230,7 @@ export function ImportForm({ eventId }: { eventId: string }) {
                   </tbody>
                 </table>
               </div>
-              {(preview.total ?? 0) > 0 && (
+              {(preview.total ?? 0) > 0 && !dirty && (
                 <div className="flex flex-wrap items-center gap-3">
                   <button type="button" className="btn-brand" onClick={() => { setMode("all"); setCommitted(true); submit(commitAction, "all"); }}>
                     <Upload className="size-4" />

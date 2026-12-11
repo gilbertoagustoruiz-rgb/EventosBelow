@@ -52,7 +52,8 @@ export type ImportResult = {
   imported: number;
   preview: Row[];
   columns?: ColumnReport;
-  sheets?: ReturnType<typeof identifyImportSheets>;
+  /** Hojas del Excel con el uso elegido (o sugerido) para cada una */
+  sheets?: SheetConfig[];
   /** Todas las filas con observaciones (para imprimir o descargar) */
   issues?: Pick<Row, "line" | "name" | "documentType" | "document" | "code" | "email" | "phone" | "dateText" | "errors">[];
   /** Filas que se cargan con la lista completa */
@@ -62,7 +63,7 @@ export type ImportResult = {
 const empty = (message: string): ImportResult => ({ ok: false, message, valid: 0, invalid: 0, updates: 0, imported: 0, preview: [] });
 
 class ImportSheetError extends Error {
-  constructor(message: string, readonly sheets: ReturnType<typeof identifyImportSheets>) {
+  constructor(message: string, readonly sheets: SheetConfig[]) {
     super(message);
   }
 }
@@ -168,6 +169,43 @@ const TYPE_ALIASES: Record<string, (typeof DOCUMENT_TYPES)[number]> = {
   PASAPORTE: "PASAPORTE", PAS: "PASAPORTE", PASS: "PASAPORTE", PASSPORT: "PASAPORTE", CEDULA: "CEDULA", CI: "CEDULA",
 };
 
+/** Qué hacer con cada hoja del Excel: lo decide el usuario en la vista previa. */
+export type SheetUse = "invitados" | "confirmados" | "lista_negra" | "omitir";
+export type SheetConfig = {
+  name: string;
+  use: SheetUse;
+  /** Las personas de esta hoja reciben ticket de sorteo */
+  ticket: boolean;
+  /** Filas con datos y si se reconoció nombre/documento (informativo) */
+  rows?: number;
+  recognized?: boolean;
+  /** Sugerencia automática según el nombre de la hoja */
+  suggested?: string;
+};
+
+const SUGGESTED_USE: Record<string, { use: SheetUse; ticket: boolean }> = {
+  roster: { use: "invitados", ticket: true },
+  confirmed: { use: "confirmados", ticket: true },
+  cleaning: { use: "invitados", ticket: false },
+  blacklist: { use: "lista_negra", ticket: true },
+  unknown: { use: "omitir", ticket: true },
+};
+
+/** Documento estable para quien no trae DNI ni código: depende de su nombre. */
+const nameDocument = (name: string, noRaffle: boolean) =>
+  (noRaffle ? "SD-L-" : "SD-N-") +
+  createHash("sha256").update(name.normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/\s+/g, " ").trim()).digest("hex").slice(0, 24);
+
+function sheetMapping(sheet: ExcelJS.Worksheet) {
+  const headers = sheet.getRow(1).values as ExcelJS.CellValue[];
+  const mapping: Record<string, number> = {};
+  for (const [key, options] of Object.entries(canonicalAliases)) {
+    const ix = headers.findIndex((v, i) => i > 0 && options.has(canonical(cell(v))));
+    if (ix > 0) mapping[key] = ix;
+  }
+  return { headers, mapping };
+}
+
 async function parse(fd: FormData) {
   const eventId = String(fd.get("eventId") ?? "");
   await requireEvent(eventId, "admin");
@@ -182,57 +220,54 @@ async function parse(fd: FormData) {
   } catch {
     throw Error("No se pudo leer el archivo. Guárdalo como Excel (.xlsx) e inténtalo otra vez.");
   }
-  const rosterCandidates = book.worksheets.map((sheet) => {
-    const headings = (sheet.getRow(1).values as ExcelJS.CellValue[]).map((value) => canonical(cell(value)));
-    const hasName = headings.some((heading) => ["name", "lastNames", "lastName1"].some((key) => canonicalAliases[key].has(heading)));
-    return hasName && headings.some((heading) => canonicalAliases.document.has(heading) || canonicalAliases.code.has(heading));
+  const worksheets = book.worksheets;
+
+  // Configuración de hojas: la que eligió el usuario o la sugerida por el nombre de cada hoja
+  const rosterCandidates = worksheets.map((sheet) => {
+    const { mapping } = sheetMapping(sheet);
+    return Boolean((mapping.name || mapping.lastNames || mapping.lastName1) && (mapping.document || mapping.code));
   });
-  const sheets = identifyImportSheets(book.worksheets.map((sheet) => sheet.name), rosterCandidates);
-  const selected = (role: string) => book.worksheets[sheets.findIndex((s) => s.role === role && s.imported)];
-  const sheet = selected("roster");
-  if (!sheet || sheet.rowCount < 2) throw new ImportSheetError("No se encontró un padrón con registros para cargar.", sheets);
-  const blacklistSheet = selected("blacklist");
+  const detected = identifyImportSheets(worksheets.map((w) => w.name), rosterCandidates);
+  let chosen: SheetConfig[] | null = null;
+  try {
+    const raw = fd.get("sheets");
+    if (typeof raw === "string" && raw) chosen = JSON.parse(raw) as SheetConfig[];
+  } catch {
+    chosen = null;
+  }
+  const config: SheetConfig[] = worksheets.map((w, i) => {
+    const { mapping } = sheetMapping(w);
+    const recognized = Boolean(mapping.name || mapping.lastNames || mapping.lastName1 || mapping.document || mapping.code);
+    const auto = detected[i].role === "roster" || detected[i].imported ? SUGGESTED_USE[detected[i].role] : SUGGESTED_USE.unknown;
+    const pick = chosen?.find((c) => c.name === w.name);
+    const use: SheetUse = pick && ["invitados", "confirmados", "lista_negra", "omitir"].includes(pick.use) ? pick.use : auto.use;
+    return {
+      name: w.name, use, ticket: pick ? pick.ticket !== false : auto.ticket,
+      rows: Math.max(0, w.actualRowCount - 1), recognized, suggested: detected[i].role,
+    };
+  });
+  const sheetError = (msg: string) => new ImportSheetError(msg, config);
+  if (!config.some((c) => c.use === "invitados" || c.use === "confirmados")) {
+    throw sheetError("Elige al menos una hoja como «Invitados» o «Confirmados».");
+  }
+
+  // Lista negra
   const blockedDocuments = new Set<string>();
-  if (blacklistSheet) {
-    const headings = blacklistSheet.getRow(1).values as ExcelJS.CellValue[];
-    const documentColumn = headings.findIndex((value, index) => index > 0 && canonicalAliases.document.has(canonical(cell(value))));
-    if (documentColumn < 1) throw Error("No se identificó el documento en la hoja Lista negra.");
-    if (blacklistSheet.rowCount > MAX_ROWS + 1) throw Error("La hoja Lista negra supera el límite de filas.");
-    blacklistSheet.eachRow((row, index) => {
+  for (const [i, c] of config.entries()) {
+    if (c.use !== "lista_negra") continue;
+    const sheet = worksheets[i];
+    const { mapping } = sheetMapping(sheet);
+    if (!mapping.document) throw sheetError(`No se identificó la columna de documento en la hoja «${sheet.name}» (lista negra).`);
+    if (sheet.rowCount > MAX_ROWS + 1) throw sheetError(`La hoja «${sheet.name}» supera el límite de filas.`);
+    sheet.eachRow((row, index) => {
       if (index === 1) return;
-      let document = cell(row.getCell(documentColumn).value).toUpperCase().replace(/[\s.-]/g, "");
-      if (/^\d{5,7}$/.test(document)) document = document.padStart(8, "0");
-      if (!/^[A-Z0-9]{4,40}$/.test(document)) throw Error(`Lista negra, fila ${index}: documento inválido.`);
+      const raw = cell(row.getCell(mapping.document).value);
+      if (!raw) return;
+      const document = docKey(raw);
+      if (!/^[A-Z0-9]{4,40}$/.test(document)) throw sheetError(`Lista negra «${sheet.name}», fila ${index}: documento inválido.`);
       blockedDocuments.add(document);
     });
   }
-  const cleaningSheet = selected("cleaning");
-  if (sheet.rowCount > MAX_ROWS + 1) throw Error(`Máximo ${MAX_ROWS.toLocaleString("es-PE")} filas por archivo.`);
-
-  const headers = sheet.getRow(1).values as ExcelJS.CellValue[];
-  const mapping: Record<string, number> = {};
-  for (const [key, options] of Object.entries(canonicalAliases)) {
-    const ix = headers.findIndex((v, i) => i > 0 && options.has(canonical(cell(v))));
-    if (ix > 0) mapping[key] = ix;
-  }
-  if (!mapping.name && !mapping.lastName1 && !mapping.lastNames) {
-    throw new ImportSheetError("No se identificó la columna Nombre (o Nombres y Apellidos) en la primera fila.", sheets);
-  }
-  // Encabezados únicos (un «Cargo» repetido pasa a «Cargo (2)»), para guardar todas las columnas
-  const headerNames: { ix: number; name: string }[] = [];
-  const seenHeader = new Map<string, number>();
-  headers.forEach((h, ix) => {
-    const base = ix > 0 ? cell(h).replace(/\s+/g, " ") : "";
-    if (!base) return;
-    const n = (seenHeader.get(base.toLowerCase()) ?? 0) + 1;
-    seenHeader.set(base.toLowerCase(), n);
-    headerNames.push({ ix, name: n > 1 ? `${base} (${n})` : base });
-  });
-  const usedIx = new Set(Object.values(mapping));
-  const columns: ColumnReport = {
-    used: Object.entries(mapping).map(([field, ix]) => ({ field: FIELD_LABELS[field] ?? field, header: cell(headers[ix]) })),
-    ignored: headers.map((h, i) => (i > 0 && !usedIx.has(i) ? cell(h) : "")).filter(Boolean),
-  };
 
   // Fechas del evento por día, para la columna "Fecha de asistencia"
   const eventDates = await query<{ id: string; event_day: string }>(
@@ -243,222 +278,199 @@ async function parse(fd: FormData) {
   for (const d of eventDates) dateByDay.set(d.event_day, [...(dateByDay.get(d.event_day) ?? []), d.id]);
 
   const rows: Row[] = [];
-  const seenDoc = new Map<string, number>();
-  const seenCode = new Set<string>();
-  for (let i = 2; i <= sheet.rowCount; i++) {
-    const row = sheet.getRow(i);
-    const get = (key: string) => (mapping[key] ? cell(row.getCell(mapping[key]).value) : "");
-    // Nombre: "Nombres Apellido paterno Apellido materno" cuando vienen en columnas separadas
-    const name = [get("name"), get("lastNames"), get("lastName1"), get("lastName2")].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
-    let document = get("document").toUpperCase().replace(/[\s.-]/g, "");
-    // DNI guardado como número en Excel pierde el cero inicial (04407269 → 4407269)
-    if (mapping.document && typeof row.getCell(mapping.document).value === "number" && /^\d{5,7}$/.test(document)) document = document.padStart(8, "0");
-    if (!name && !document) continue;
-
-    // La columna «Tipo» puede no ser de documento (p. ej. «Titular», «Contratista»): si no es un tipo conocido, se deduce
-    const rawType = get("documentType").toUpperCase().replace(/[^A-Z]/g, "");
-    let documentType: string = TYPE_ALIASES[rawType] ?? "";
-    if (!documentType) {
-      // DNI sin el cero inicial (guardado como texto con 7 dígitos)
-      if (/^\d{5,7}$/.test(document)) document = document.padStart(8, "0");
-      documentType = /^\d{8}$/.test(document) ? "DNI" : "CE";
-    }
-    const code = get("code").toUpperCase().replace(/\s+/g, "");
-    const email = get("email").toLowerCase().replace(/^mailto:/, "");
-    // «N/A», «-», «0»… cuentan como sin celular
-    const phoneRaw = get("phone");
-    const phone = /[1-9]/.test(phoneRaw) ? phoneRaw : "";
-    const dateRaw = get("date");
-    const errors: string[] = [];
-    const { wantsConfirmation, errors: confirmationErrors, companions } = parseImportConfirmation(
-      get("confirmation"),
-      [1, 2].map((slot) => ({ status: get("confirmation" + slot), name: get("companion" + slot) })),
-    );
-    let dateText = "";
-    let dateId: string | null = null;
-    if (dateRaw) {
-      const day = parseDay(dateRaw);
-      if (!day) errors.push("Fecha no válida");
-      else {
-        dateText = showDay(day);
-        const ids = dateByDay.get(day) ?? [];
-        if (ids.length === 0) errors.push(`El evento no tiene la fecha ${dateText}`);
-        else if (ids.length > 1) errors.push(`El ${dateText} tiene varios horarios: asígnalo desde la base`);
-        else dateId = ids[0];
-      }
-    }
-
-    if (!dateRaw && eventDates.length === 1) {
-      dateId = eventDates[0].id;
-      dateText = showDay(eventDates[0].event_day);
-    }
-    if (dateRaw && !dateId) errors[errors.length - 1] += " (se carga sin fecha asignada)";
-    if (wantsConfirmation && !dateId) confirmationErrors.push("Asigna una fecha válida para crear la inscripción");
-
-    // Valores con los que se guarda al cargar la lista completa (cada observación explica el ajuste)
-    const save: Row["save"] = {
-      name: name.length >= 2 ? name : `Sin nombre (${document || `fila ${i}`})`,
-      documentType,
-      document,
-      code: code || null,
-      email: email || null,
-      phone: phone ? phone.slice(0, 30) : null,
-      dateId,
-    };
-
-    if (name.length < 2) errors.push("Falta el nombre (se carga como «Sin nombre»)");
-    if (!document) {
-      if (wantsConfirmation && !/^[A-Z0-9_-]{2,40}$/.test(code)) {
-        confirmationErrors.push("El titular necesita un documento o código válido para confirmar");
-      }
-      save.document = /^[A-Z0-9_-]{2,40}$/.test(code)
-        ? "SD-C-" + createHash("sha256").update(code).digest("hex").slice(0, 24)
-        : `SD-${String(i).padStart(4, "0")}`;
-      errors.push("Sin documento (se carga con un identificador interno)");
-    } else {
-      const issue = documentIssue(documentType as (typeof DOCUMENT_TYPES)[number], document);
-      if (issue) errors.push(`${issue} (se carga tal cual)`);
-    }
-    if (code && !/^[A-Z0-9_-]{2,40}$/.test(code)) {
-      errors.push("Código no válido (se omite)");
-      save.code = null;
-    }
-    if (email && !EMAIL.test(email)) {
-      errors.push("Correo no válido (se omite)");
-      save.email = null;
-    }
-    if (phone && !PHONE.test(phone)) errors.push("Celular con formato no reconocido (se carga tal cual)");
-
-    if (document || save.document.startsWith("SD-C-")) {
-      const unique = save.documentType + ":" + save.document;
-      const first = seenDoc.get(unique);
-      if (first) {
-        errors.push(`Documento repetido en el Excel: se conserva la fila ${first} y esta no se carga`);
-        save.skip = true;
-      }
-      else seenDoc.set(unique, i);
-    }
-    if (save.code && !save.skip) {
-      if (seenCode.has(save.code)) {
-        errors.push("Código repetido en el Excel (se omite)");
-        save.code = null;
-        if (!document) save.skip = true;
-      } else seenCode.add(save.code);
-    }
-
-    errors.push(...confirmationErrors);
-    const extra: Record<string, string> = Object.create(null);
-    for (const h of headerNames) {
-      const v = row.getCell(h.ix).value;
-      const text = v instanceof Date ? v.toISOString().slice(0, 10).split("-").reverse().join("/") : cell(v);
-      if (text) extra[h.name] = text.slice(0, 500);
-    }
-
-    rows.push({
-      extra: { ...extra },
-      line: i, sheetName: sheet.name, name, documentType, document, code, email, phone,
-      company: get("company"), jobTitle: get("jobTitle"), dateText, dateId, errors, save, companions,
-      confirm: !blockedDocuments.has(document) && wantsConfirmation && confirmationErrors.length === 0 && name.length >= 2,
-    });
-  }
-  // Índice del padrón para cruzar las otras hojas (por documento, código o nombre)
-  const rosterRows = rows.slice();
+  // Índices para unir a la misma persona entre hojas (documento, código o nombre)
   const byDoc = new Map<string, Row>();
   const byCode = new Map<string, Row>();
-  const byName = new Map<string, Row | null>(); // null: nombre repetido, no se usa para cruzar
-  for (const r of rosterRows) {
-    if (r.save.skip) continue;
-    if (r.document) byDoc.set(r.document, r);
-    if (r.save.code) byCode.set(r.save.code, r);
-    const k = nameKey(r.name);
-    if (k) byName.set(k, byName.has(k) ? null : r);
-  }
-  const findInRoster = (doc: string, code: string, name: string) =>
-    (doc && byDoc.get(doc)) || (code && byCode.get(code)) || (name && byName.get(nameKey(name))) || null;
-
-  // Personal de limpieza: si está en el padrón se marca ahí; si no, se agrega solo con su nombre
-  let cleaningCount = 0;
-  let cleaningMatched = 0;
-  if (cleaningSheet) {
-    const headings = cleaningSheet.getRow(1).values as ExcelJS.CellValue[];
-    const col = (key: string) => headings.findIndex((value, index) => index > 0 && canonicalAliases[key].has(canonical(cell(value))));
-    const nameColumn = col("name");
-    const docColumn = col("document");
-    if (nameColumn < 1 && docColumn < 1) throw Error("No se identificó el nombre en la hoja de personal de limpieza.");
-    if (cleaningSheet.rowCount > MAX_ROWS + 1) throw Error("La hoja de personal de limpieza supera el límite de filas.");
-    const date = eventDates.length === 1 ? eventDates[0] : null;
-    const seen = new Set<string>();
-    cleaningSheet.eachRow((row, index) => {
-      if (index === 1) return;
-      const name = nameColumn > 0 ? cell(row.getCell(nameColumn).value).replace(/\s+/g, " ") : "";
-      const doc = docColumn > 0 ? docKey(cell(row.getCell(docColumn).value)) : "";
-      if (!name && !doc) return;
-      const match = findInRoster(doc, "", name);
-      if (match) {
-        match.noRaffle = true;
-        cleaningMatched++;
-        cleaningCount++;
-        return;
-      }
-      if (name.length < 3) throw Error(`Personal Limpieza, fila ${index}: falta el nombre completo.`);
-      const document = "SD-L-" + createHash("sha256").update(name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase()).digest("hex").slice(0, 24);
-      if (seen.has(document)) throw Error(`Personal Limpieza, fila ${index}: nombre repetido. Revisa el Excel.`);
-      seen.add(document);
-      rows.push({
-        line: index, sheetName: cleaningSheet.name, name, documentType: "", document: "", code: "", email: "", phone: "",
-        company: "", jobTitle: "Personal de limpieza", dateText: date ? showDay(date.event_day) : "", dateId: date?.id ?? null,
-        errors: [], extra: {}, companions: [], confirm: false, noRaffle: true,
-        save: { name, documentType: "CE", document, code: null, email: null, phone: null, dateId: date?.id ?? null },
-      });
-      cleaningCount++;
-    });
-  }
-
-  // Confirmados: quienes del padrón confirmaron su asistencia → se crea su inscripción
+  const byName = new Map<string, Row | null>(); // null: nombre repetido, no sirve para unir
+  const allHeaders: string[] = [];
+  let columns: ColumnReport | undefined;
   let confirmedCount = 0;
-  const confirmedSheet = selected("confirmed");
-  if (confirmedSheet) {
-    const headings = confirmedSheet.getRow(1).values as ExcelJS.CellValue[];
-    const col = (key: string) => headings.findIndex((value, index) => index > 0 && canonicalAliases[key].has(canonical(cell(value))));
-    const c = { name: col("name"), lastNames: col("lastNames"), lastName1: col("lastName1"), lastName2: col("lastName2"), document: col("document"), code: col("code") };
-    if (c.document < 1 && c.code < 1 && c.name < 1 && c.lastNames < 1) {
-      throw Error("No se identificó el documento ni el nombre en la hoja Confirmados.");
+  let noRaffleCount = 0;
+  let merged = 0;
+
+  // Primero las hojas de invitados, luego las de confirmados
+  const order = config
+    .map((c, i) => ({ c, i }))
+    .filter(({ c }) => c.use === "invitados" || c.use === "confirmados")
+    .sort((a, b) => Number(a.c.use === "confirmados") - Number(b.c.use === "confirmados") || a.i - b.i);
+
+  for (const { c, i } of order) {
+    const sheet = worksheets[i];
+    const { headers, mapping } = sheetMapping(sheet);
+    if (!mapping.name && !mapping.lastName1 && !mapping.lastNames && !mapping.document && !mapping.code) {
+      throw sheetError(`No se identificó el nombre ni el documento en la hoja «${sheet.name}». Revisa sus encabezados o márcala como «No cargar».`);
     }
-    if (confirmedSheet.rowCount > MAX_ROWS + 1) throw Error("La hoja Confirmados supera el límite de filas.");
-    confirmedSheet.eachRow((row, index) => {
-      if (index === 1) return;
-      const get = (ix: number) => (ix > 0 ? cell(row.getCell(ix).value) : "");
-      const name = [get(c.name), get(c.lastNames), get(c.lastName1), get(c.lastName2)].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
-      const doc = docKey(get(c.document));
-      const code = get(c.code).toUpperCase().replace(/\s+/g, "");
-      if (!name && !doc && !code) return;
-      // También puede estar solo en Personal de limpieza
-      const match = findInRoster(doc, code, name) ??
-        rows.find((r) => r.noRaffle && r.sheetName === cleaningSheet?.name && nameKey(r.name) === nameKey(name)) ?? null;
-      if (!match) {
-        rows.push({
-          line: index, sheetName: confirmedSheet.name, name: name || doc || code, documentType: "", document: doc, code, email: "", phone: "",
-          company: "", jobTitle: "", dateText: "", dateId: null, extra: {}, companions: [], confirm: false,
-          errors: ["Confirmado que no está en Total trabajadores (no se carga)"],
-          save: { skip: true, name, documentType: "", document: doc, code: null, email: null, phone: null, dateId: null },
-        });
-        return;
-      }
-      if (match.confirm) return; // repetido en Confirmados
-      if (blockedDocuments.has(match.document)) {
-        match.errors.push("Confirmado, pero está en la lista negra (no se inscribe)");
-      } else if (!match.save.dateId) {
-        match.errors.push("Confirmado sin fecha de asistencia válida (no se inscribe)");
-      } else {
-        match.confirm = true;
-        confirmedCount++;
-      }
+    if (sheet.rowCount > MAX_ROWS + 1) throw sheetError(`La hoja «${sheet.name}» supera ${MAX_ROWS.toLocaleString("es-PE")} filas.`);
+
+    // Encabezados únicos (un «Cargo» repetido pasa a «Cargo (2)»), para guardar todas las columnas
+    const headerNames: { ix: number; name: string }[] = [];
+    const seenHeader = new Map<string, number>();
+    headers.forEach((h, ix) => {
+      const base = ix > 0 ? cell(h).replace(/\s+/g, " ") : "";
+      if (!base) return;
+      const n = (seenHeader.get(base.toLowerCase()) ?? 0) + 1;
+      seenHeader.set(base.toLowerCase(), n);
+      const name = n > 1 ? `${base} (${n})` : base;
+      headerNames.push({ ix, name });
+      if (!allHeaders.includes(name)) allHeaders.push(name);
     });
+    if (!columns) {
+      const usedIx = new Set(Object.values(mapping));
+      columns = {
+        used: Object.entries(mapping).map(([field, ix]) => ({ field: FIELD_LABELS[field] ?? field, header: cell(headers[ix]) })),
+        ignored: headers.map((h, x) => (x > 0 && !usedIx.has(x) ? cell(h) : "")).filter(Boolean),
+      };
+    }
+
+    const seenInSheet = new Map<Row, number>();
+    for (let line = 2; line <= sheet.rowCount; line++) {
+      const row = sheet.getRow(line);
+      const get = (key: string) => (mapping[key] ? cell(row.getCell(mapping[key]).value) : "");
+      // Nombre: "Nombres Apellido paterno Apellido materno" cuando vienen en columnas separadas
+      const name = [get("name"), get("lastNames"), get("lastName1"), get("lastName2")].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+      let document = get("document").toUpperCase().replace(/[\s.-]/g, "");
+      if (!name && !document) continue;
+
+      // La columna «Tipo» puede no ser de documento (p. ej. «Titular», «Contratista»): si no es un tipo conocido, se deduce
+      const rawType = get("documentType").toUpperCase().replace(/[^A-Z]/g, "");
+      let documentType: string = TYPE_ALIASES[rawType] ?? "";
+      if (/^\d{5,7}$/.test(document) && (!documentType || documentType === "DNI")) document = document.padStart(8, "0");
+      if (!documentType) documentType = /^\d{8}$/.test(document) ? "DNI" : "CE";
+      const code = get("code").toUpperCase().replace(/\s+/g, "");
+      const validCode = /^[A-Z0-9_-]{2,40}$/.test(code);
+
+      // ¿Ya está esta persona en otra hoja (o más arriba en esta)?
+      // Por nombre solo cuando a uno de los dos le falta el documento (p. ej. la hoja de limpieza trae solo nombres)
+      const byNameMatch = name ? byName.get(nameKey(name)) : null;
+      const existing =
+        (document && byDoc.get(document)) || (validCode && byCode.get(code)) ||
+        (byNameMatch && (!document || !byNameMatch.document) ? byNameMatch : null) || null;
+      if (existing) {
+        // Si recién ahora llega su documento real, se completa
+        if (document && !existing.document) {
+          existing.document = document;
+          existing.documentType = documentType;
+          existing.save.document = document;
+          existing.save.documentType = documentType;
+          if (name.length >= 2) existing.name = existing.save.name = name; // el nombre de la hoja con DNI
+          existing.errors = existing.errors.filter((e) => !e.startsWith("Sin documento"));
+          byDoc.set(document, existing);
+        }
+        const firstLine = seenInSheet.get(existing);
+        if (firstLine) {
+          existing.errors.push(`Repetido en «${sheet.name}» (fila ${line}): se usa la fila ${firstLine}`);
+          continue;
+        }
+        // Misma persona en otra hoja: se suman sus marcas
+        seenInSheet.set(existing, line);
+        merged++;
+        if (!c.ticket && !existing.noRaffle) {
+          existing.noRaffle = true;
+          noRaffleCount++;
+        }
+        if (c.use === "confirmados" && !existing.confirm) {
+          if (blockedDocuments.has(existing.save.document)) existing.errors.push("Confirmado, pero está en la lista negra (no se inscribe)");
+          else if (!existing.save.dateId) existing.errors.push("Confirmado sin fecha de asistencia válida (no se inscribe)");
+          else {
+            existing.confirm = true;
+            confirmedCount++;
+          }
+        }
+        for (const h of headerNames) {
+          const text = cell(row.getCell(h.ix).value);
+          if (text && !existing.extra[h.name]) existing.extra[h.name] = text.slice(0, 500);
+        }
+        continue;
+      }
+
+      const email = get("email").toLowerCase().replace(/^mailto:/, "");
+      // «N/A», «-», «0»… cuentan como sin celular
+      const phoneRaw = get("phone");
+      const phone = /[1-9]/.test(phoneRaw) ? phoneRaw : "";
+      const dateRaw = get("date");
+      const errors: string[] = [];
+      const { wantsConfirmation, errors: confirmationErrors, companions } = parseImportConfirmation(
+        get("confirmation"),
+        [1, 2].map((slot) => ({ status: get("confirmation" + slot), name: get("companion" + slot) })),
+      );
+      let dateText = "";
+      let dateId: string | null = null;
+      if (dateRaw) {
+        const day = parseDay(dateRaw);
+        if (!day) errors.push("Fecha no válida (se carga sin fecha asignada)");
+        else {
+          dateText = showDay(day);
+          const ids = dateByDay.get(day) ?? [];
+          if (ids.length === 0) errors.push(`El evento no tiene la fecha ${dateText} (se carga sin fecha asignada)`);
+          else if (ids.length > 1) errors.push(`El ${dateText} tiene varios horarios: asígnalo desde la base`);
+          else dateId = ids[0];
+        }
+      }
+      if (!dateRaw && eventDates.length === 1) {
+        dateId = eventDates[0].id;
+        dateText = showDay(eventDates[0].event_day);
+      }
+      const confirmHere = c.use === "confirmados" || wantsConfirmation;
+      if (confirmHere && !dateId) confirmationErrors.push("Asigna una fecha válida para crear la inscripción");
+
+      const noRaffle = !c.ticket;
+      const save: Row["save"] = {
+        name: name.length >= 2 ? name : `Sin nombre (${document || `fila ${line}`})`,
+        documentType, document, code: code || null, email: email || null, phone: phone ? phone.slice(0, 30) : null, dateId,
+      };
+      if (name.length < 2) errors.push("Falta el nombre (se carga como «Sin nombre»)");
+      if (!document) {
+        if (validCode) save.document = "SD-C-" + createHash("sha256").update(code).digest("hex").slice(0, 24);
+        else if (name.length >= 3) save.document = nameDocument(name, noRaffle);
+        else save.document = `SD-${sheet.name.slice(0, 8)}-${line}`;
+        save.documentType = "CE";
+        errors.push(validCode ? "Sin documento (se identifica por su código)" : "Sin documento (se identifica por su nombre)");
+      } else {
+        const issue = documentIssue(documentType as (typeof DOCUMENT_TYPES)[number], document);
+        if (issue) errors.push(`${issue} (se carga tal cual)`);
+      }
+      if (code && !validCode) {
+        errors.push("Código no válido (se omite)");
+        save.code = null;
+      }
+      if (email && !EMAIL.test(email)) {
+        errors.push("Correo no válido (se omite)");
+        save.email = null;
+      }
+      if (phone && !PHONE.test(phone)) errors.push("Celular con formato no reconocido (se carga tal cual)");
+      errors.push(...confirmationErrors);
+
+      const extra: Record<string, string> = Object.create(null);
+      for (const h of headerNames) {
+        const v = row.getCell(h.ix).value;
+        const text = v instanceof Date ? v.toISOString().slice(0, 10).split("-").reverse().join("/") : cell(v);
+        if (text) extra[h.name] = text.slice(0, 500);
+      }
+      const confirm = !blockedDocuments.has(document) && confirmHere && confirmationErrors.length === 0 && name.length >= 2;
+      if (confirm) confirmedCount++;
+      if (noRaffle) noRaffleCount++;
+      const r: Row = {
+        extra: { ...extra },
+        line, sheetName: sheet.name, name, documentType, document, code, email, phone,
+        company: get("company"), jobTitle: get("jobTitle"), dateText, dateId, errors, save, companions, confirm, noRaffle,
+      };
+      rows.push(r);
+      seenInSheet.set(r, line);
+      if (document) byDoc.set(document, r);
+      if (save.code) {
+        if (byCode.has(save.code)) {
+          errors.push("Código repetido en el Excel (se omite)");
+          save.code = null;
+        } else byCode.set(save.code, r);
+      }
+      const k = nameKey(name);
+      if (k) byName.set(k, byName.has(k) ? null : r);
+    }
   }
-  if (rows.length === 0) throw Error("El archivo no contiene registros.");
+  if (rows.length === 0) throw sheetError("Las hojas elegidas no contienen registros.");
   return {
-    eventId, rows, columns, sheets, blockedDocuments, cleaningCount, cleaningMatched, confirmedCount,
-    confirmedSheetName: confirmedSheet?.name ?? null, headers: headerNames.map((h) => h.name),
+    eventId, rows, columns, sheets: config, blockedDocuments, confirmedCount, noRaffleCount, merged,
+    headers: allHeaders,
   };
 }
 
@@ -486,7 +498,7 @@ async function markExisting(eventId: string, rows: Row[], client?: PoolClient) {
 
 export async function previewImport(_: ImportResult, fd: FormData): Promise<ImportResult> {
   try {
-    const { eventId, rows, columns, sheets, blockedDocuments, cleaningCount, cleaningMatched, confirmedCount } = await parse(fd);
+    const { eventId, rows, columns, sheets, blockedDocuments, noRaffleCount, confirmedCount, merged } = await parse(fd);
     await markExisting(eventId, rows);
     const valid = rows.filter((r) => !r.errors.length);
     const updates = rows.filter((r) => r.exists).length;
@@ -499,7 +511,8 @@ export async function previewImport(_: ImportResult, fd: FormData): Promise<Impo
     return {
       ok: true,
       message: (confirmedCount ? `Confirmados a inscribir: ${confirmedCount}. ` : "") +
-        (cleaningCount ? `Personal de limpieza: ${cleaningCount}${cleaningMatched ? ` (${cleaningMatched} encontrados en Total trabajadores)` : ""}. ` : "") + (blockedDocuments.size ? `Lista negra: ${blockedDocuments.size} documentos. ` : "") + (issues.length
+        (noRaffleCount ? `Sin ticket de sorteo: ${noRaffleCount}. ` : "") +
+        (merged ? `Personas que aparecen en más de una hoja (se unen): ${merged}. ` : "") + (blockedDocuments.size ? `Lista negra: ${blockedDocuments.size} documentos. ` : "") + (issues.length
         ? "Vista previa lista. Puedes cargar la lista completa (las observaciones se ajustan como se indica) o solo las filas sin observaciones."
         : "Vista previa lista. Todas las filas están correctas."),
       valid: valid.length,
@@ -548,11 +561,10 @@ export async function exportIssues(eventId: string, issues: NonNullable<ImportRe
 
 export async function commitImport(_: ImportResult, fd: FormData): Promise<ImportResult> {
   try {
-    const { eventId, rows, headers, blockedDocuments, cleaningCount, confirmedSheetName } = await parse(fd);
+    const { eventId, rows, headers, blockedDocuments, noRaffleCount } = await parse(fd);
     const full = fd.get("mode") === "all";
     let selected = 0;
-    const repeated = rows.filter((r) => r.save.skip && r.sheetName !== confirmedSheetName).length;
-    const notInRoster = rows.filter((r) => r.save.skip && r.sheetName === confirmedSheetName).length;
+    const repeated = rows.filter((r) => r.save.skip).length;
     let imported = 0;
     let updates = 0;
     let conflicts = 0;
@@ -642,8 +654,7 @@ export async function commitImport(_: ImportResult, fd: FormData): Promise<Impor
         (full ? (repeated ? ` Repetidos en el Excel (no se cargan): ${repeated}.` : "") : ` Sin cargar por observaciones: ${rows.length - selected}.`) +
         (conflicts ? ` Omitidos por código duplicado: ${conflicts}.` : "") +
         " Inscripciones nuevas: " + confirmed + "." +
-        (cleaningCount ? ` Personal de limpieza (sin ticket de sorteo): ${cleaningCount}.` : "") +
-        (notInRoster ? ` Confirmados que no están en Total trabajadores: ${notInRoster}.` : "") +
+        (noRaffleCount ? ` Sin ticket de sorteo: ${noRaffleCount}.` : "") +
         (blockedDocuments.size ? ` Documentos bloqueados del archivo: ${blockedDocuments.size}.` : "") +
         (registrationIssues.length ? " Filas rechazadas al confirmar: " + registrationIssues.length + ". Revisa las observaciones." : ""),
       issues: registrationIssues,
