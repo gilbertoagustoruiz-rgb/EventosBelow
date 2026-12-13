@@ -1,4 +1,4 @@
-import { brandStyle } from "@/lib/format";
+import { brandStyle } from "@/lib/brand-style";
 import type { Metadata, Viewport } from "next";
 import { notFound } from "next/navigation";
 import { eventByCheckinKey } from "@/lib/auth";

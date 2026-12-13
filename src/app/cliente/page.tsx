@@ -3,7 +3,8 @@ import { redirect } from "next/navigation";
 import { ArrowRight, CalendarDays, MapPin } from "lucide-react";
 import { adminTenantIds, requireViewer } from "@/lib/auth";
 import { query } from "@/lib/db";
-import { brandStyle, formatDayShort } from "@/lib/format";
+import { formatDayShort } from "@/lib/format";
+import { brandStyle } from "@/lib/brand-style";
 
 export const dynamic = "force-dynamic";
 

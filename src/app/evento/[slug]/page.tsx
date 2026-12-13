@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { brandStyle, formatDay, formatDayShort, formatTime } from "@/lib/format";
+import { formatDay, formatDayShort, formatTime } from "@/lib/format";
+import { brandStyle } from "@/lib/brand-style";
 import { getPublicDates, getPublicEvent } from "@/lib/public-events";
 import { EventHeader } from "@/components/registration/event-header";
 import { RegistrationForm } from "@/components/registration/registration-form";

@@ -32,3 +32,6 @@ export function brandVars(input: string | BrandSource): CSSProperties {
 /** Logo claro (blanco) sobre transparente: debe ir sobre fondo oscuro. */
 export const logoNeedsDark = (src: BrandSource) => Boolean(src.logo_analysis?.logoOnDark);
 
+
+/** Alias usado por las páginas */
+export const brandStyle = brandVars;

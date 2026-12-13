@@ -5,7 +5,7 @@ import { CheckCircle2, Mail } from "lucide-react";
 import { importedCompanionNames, limitsCompanionsToBase } from "@/lib/import-confirmation";
 import { queryOne } from "@/lib/db";
 import type { DocumentType, RegistrationStatus } from "@/lib/types";
-import { brandStyle } from "@/lib/format";
+import { brandStyle } from "@/lib/brand-style";
 import { TicketCard, type TicketData } from "@/components/registration/ticket-card";
 import { CompanionManager } from "@/components/registration/companion-manager";
 

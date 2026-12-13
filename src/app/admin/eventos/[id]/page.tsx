@@ -3,7 +3,8 @@ import { ArrowLeft, BarChart3, Eye, Pencil, Trash2, Download, ExternalLink, File
 import { requireEvent } from "@/lib/auth";
 import { query, queryOne } from "@/lib/db";
 import { withCheckinBy } from "@/lib/registrations";
-import { appUrl, brandStyle, formatDateTime, formatDayShort } from "@/lib/format";
+import { appUrl, formatDateTime, formatDayShort } from "@/lib/format";
+import { brandStyle } from "@/lib/brand-style";
 import { EventStaff } from "./staff";
 import { ResetEvent } from "./reset";
 import { deleteRegistration } from "./inscripciones/[regId]/actions";

@@ -1,4 +1,4 @@
-import { brandStyle } from "@/lib/format";
+import { brandStyle } from "@/lib/brand-style";
 import type { Metadata, Viewport } from "next";
 import { requireEvent } from "@/lib/auth";
 import { query } from "@/lib/db";

@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { FileSpreadsheet } from "lucide-react";
 import { adminTenantIds, requireViewer } from "@/lib/auth";
 import { query } from "@/lib/db";
-import { brandStyle } from "@/lib/format";
+import { brandStyle } from "@/lib/brand-style";
 import { ReportLinks } from "@/components/admin/report-links";
 
 export const dynamic = "force-dynamic";

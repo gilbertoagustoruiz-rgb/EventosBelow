@@ -2,7 +2,8 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { CalendarDays, MapPin, ArrowRight } from "lucide-react";
 import { query } from "@/lib/db";
-import { brandStyle, formatDayShort } from "@/lib/format";
+import { formatDayShort } from "@/lib/format";
+import { brandStyle } from "@/lib/brand-style";
 
 export const dynamic = "force-dynamic";
 // Marca blanca: la página pública no muestra la plataforma
