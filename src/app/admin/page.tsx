@@ -7,7 +7,8 @@ import { formatDayShort } from "@/lib/format";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Eventos" };
 
-export default async function AdminHome() {
+export default async function AdminHome({ searchParams }: { searchParams: Promise<{ eliminado?: string }> }) {
+  const { eliminado } = await searchParams;
   const viewer = await requireViewer();
   const events = await query<{
     id: string;
@@ -49,6 +50,11 @@ export default async function AdminHome() {
 
   return (
     <>
+      {eliminado && (
+        <p role="status" className="mb-6 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+          El evento se eliminó correctamente.
+        </p>
+      )}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-indigo-600">Tu espacio de trabajo</p>

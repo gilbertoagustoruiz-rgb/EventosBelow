@@ -7,6 +7,7 @@ import { appUrl, formatDateTime, formatDayShort } from "@/lib/format";
 import { brandStyle } from "@/lib/brand-style";
 import { EventStaff } from "./staff";
 import { ResetEvent } from "./reset";
+import { DeleteEvent } from "./delete-event";
 import { deleteRegistration } from "./inscripciones/[regId]/actions";
 import { GenerateQr } from "@/components/admin/generate-qr";
 import { ReportLinks } from "@/components/admin/report-links";
@@ -413,6 +414,9 @@ export default async function EventAdminPage({ params, searchParams }: Props) {
 
       {resetCounts && (
         <ResetEvent eventId={event.id} registrations={resetCounts.regs} checkins={resetCounts.logs} invitees={inviteeCount?.n ?? 0} />
+      )}
+      {resetCounts && (
+        <DeleteEvent eventId={event.id} eventName={event.name} registrations={resetCounts.regs} invitees={inviteeCount?.n ?? 0} />
       )}
     </div>
   );
