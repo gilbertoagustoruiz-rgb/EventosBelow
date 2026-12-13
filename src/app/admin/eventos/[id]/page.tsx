@@ -8,6 +8,7 @@ import { brandStyle } from "@/lib/brand-style";
 import { EventStaff } from "./staff";
 import { ResetEvent } from "./reset";
 import { DeleteEvent } from "./delete-event";
+import { BrandHero, heroButton, heroButtonPrimary } from "@/components/brand-hero";
 import { deleteRegistration } from "./inscripciones/[regId]/actions";
 import { GenerateQr } from "@/components/admin/generate-qr";
 import { ReportLinks } from "@/components/admin/report-links";
@@ -133,31 +134,28 @@ export default async function EventAdminPage({ params, searchParams }: Props) {
   return (
     <div style={brandStyle(event)} className="space-y-8">
       <div>
-        <Link href="/admin" className="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-900">
-          <ArrowLeft className="size-4" /> Eventos
-        </Link>
-        <div className="mt-3 flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <p className="text-sm text-slate-500">{tenant?.name} · {tenant?.project}</p>
-            <h1 className="text-2xl font-bold">{event.name}</h1>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Link href={`/admin/eventos/${event.id}/dashboard`} className="btn-ghost">
-              <BarChart3 className="size-4" /> Dashboard
-            </Link>
-            <Link href={`/cliente/eventos/${event.id}`} className="btn-ghost">
-              <Eye className="size-4" /> Vista del cliente
-            </Link>
-            <Link href={`/checkin/${event.id}`} className="btn-ghost">
-              <ScanLine className="size-4" /> Acreditar asistentes
-            </Link>
-            {event.is_published && (
-              <a href={publicUrl} target="_blank" rel="noreferrer" className="btn-brand">
-                <ExternalLink className="size-4" /> Ver portal
-              </a>
-            )}
-          </div>
-        </div>
+        <BrandHero
+          back={{ href: "/admin", label: "Eventos" }}
+          eyebrow={`${tenant?.name ?? ""} · ${tenant?.project ?? ""}`}
+          title={event.name}
+          logoUrl={event.logo_url}
+          logoOnDark={Boolean(event.logo_analysis?.logoOnDark)}
+        >
+          <Link href={`/admin/eventos/${event.id}/dashboard`} className={heroButton}>
+            <BarChart3 className="size-4" /> Dashboard
+          </Link>
+          <Link href={`/cliente/eventos/${event.id}`} className={heroButton}>
+            <Eye className="size-4" /> Vista del cliente
+          </Link>
+          <Link href={`/checkin/${event.id}`} className={heroButton}>
+            <ScanLine className="size-4" /> Acreditar asistentes
+          </Link>
+          {event.is_published && (
+            <a href={publicUrl} target="_blank" rel="noreferrer" className={heroButtonPrimary}>
+              <ExternalLink className="size-4" /> Ver portal
+            </a>
+          )}
+        </BrandHero>
         {sp.logo === "error" && (
           <p className="mt-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-800">
             El evento se creó, pero el logo no se pudo subir. Vuelve a cargarlo abajo, en Configuración y branding.
@@ -171,7 +169,7 @@ export default async function EventAdminPage({ params, searchParams }: Props) {
       </div>
 
       <nav aria-label="Secciones del evento" className="flex flex-wrap gap-2">
-        {[["fechas", "1. Fechas y cupos"], ["invitados", "2. Invitados"], ["personal", "3. Personal"], ["inscripciones", "4. Inscripciones"], ["configuracion", "5. Configuración"]].map(([anchor, label]) => <a key={anchor} href={`#${anchor}`} className="btn-ghost">{label}</a>)}
+        {[["fechas", "1. Fechas y cupos"], ["invitados", "2. Invitados"], ["personal", "3. Personal"], ["inscripciones", "4. Inscripciones"], ["configuracion", "5. Configuración"]].map(([anchor, label]) => <a key={anchor} href={`#${anchor}`} className="inline-flex items-center rounded-xl border border-brand-tint bg-white px-3.5 py-2 text-sm font-semibold text-brand-ink transition hover:bg-brand-soft">{label}</a>)}
       </nav>
       {(!dates.length || !event.is_published) && <aside className="rounded-2xl border border-indigo-100 bg-indigo-50 p-5 text-sm text-indigo-900"><h2 className="font-semibold">Prepara tu evento para recibir inscripciones</h2><ul className="mt-2 space-y-1"><li>{dates.length ? "✓ Ya agregaste las fechas." : "1. Agrega al menos una fecha con sus cupos."}</li><li>{inviteeCount?.n ? `✓ Base de invitados cargada (${inviteeCount.n}).` : "2. Carga la base de invitados: solo ellos podrán confirmar su asistencia."}</li><li>{event.is_published ? "✓ El evento está publicado." : "3. Activa «Publicado» en Configuración cuando esté listo."}</li><li>{event.access_mode === "ASISTENCIA" ? "4. Asigna el personal de acreditación: los invitados ingresan con su DNI o código." : "4. Comparte el enlace con tus invitados: confirman con su DNI o código."}</li></ul></aside>}
 

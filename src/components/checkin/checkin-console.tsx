@@ -181,9 +181,19 @@ export function CheckinConsole({ eventId, accessKey, eventName, timezone, dates,
   };
 
   return (
-    <div style={brand?.style} className="on-dark mx-auto flex min-h-dvh max-w-xl flex-col bg-slate-950 text-white">
+    <div
+      style={{
+        ...brand?.style,
+        // Fondo oscuro teñido con la marca del evento
+        background: "radial-gradient(120% 60% at 100% 0%, color-mix(in srgb, var(--brand-2) 28%, transparent) 0%, transparent 60%), linear-gradient(180deg, color-mix(in srgb, var(--brand-dark) 70%, #020617) 0%, #020617 70%)",
+      }}
+      className="on-dark mx-auto flex min-h-dvh max-w-xl flex-col bg-slate-950 text-white"
+    >
       {/* Encabezado ------------------------------------------------------------------ */}
-      <header className="sticky top-0 z-10 space-y-3 border-b border-white/10 bg-slate-950/95 px-4 pb-3 pt-4 backdrop-blur">
+      <header
+        className="sticky top-0 z-10 space-y-3 border-b border-white/10 px-4 pb-3 pt-4 backdrop-blur"
+        style={{ backgroundColor: "color-mix(in srgb, color-mix(in srgb, var(--brand-dark) 60%, #020617) 94%, transparent)" }}
+      >
         <div aria-hidden className="absolute inset-x-0 top-0 h-1" style={{ background: "linear-gradient(90deg, var(--brand), var(--brand-2))" }} />
         <div className="flex items-center justify-between gap-3">
           {brand?.logoUrl && (

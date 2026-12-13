@@ -1,3 +1,4 @@
+import { BrandHero, heroButtonPrimary } from "@/components/brand-hero";
 import Link from "next/link";
 import { AlertTriangle, ArrowLeft, Clock, DoorOpen, ScanLine, UserCheck, UserPlus, Users } from "lucide-react";
 import { requireEvent } from "@/lib/auth";
@@ -54,7 +55,16 @@ export default async function DashboardPage({
         where r.event_id = $1 and r.status <> 'CANCELADO' and ${dateCond}`,
       [...P],
     ),
-    queryOne<{ n: number }>("select count(*)::int as n from invitees where event_id = $1", [id]),
+    // Base de la fecha: titulares y sus invitados de la base (en «solo asistencia» es lo esperado)
+    queryOne<{ n: number; holders: number; guests: number }>(
+      `select count(*)::int as n,
+              count(*) filter (where $2::uuid is null or event_date_id = $2
+                               or (event_date_id is null and (select count(*) from event_dates where event_id = $1) = 1))::int as holders,
+              coalesce(sum(jsonb_array_length(companions)) filter (where $2::uuid is null or event_date_id = $2
+                               or (event_date_id is null and (select count(*) from event_dates where event_id = $1) = 1)), 0)::int as guests
+         from invitees where event_id = $1`,
+      [...P],
+    ),
     // Ingresos por hora (hora local del evento), titulares y acompañantes
     query<{ hour: number; persons: number }>(
       `with entries as (
@@ -107,7 +117,12 @@ export default async function DashboardPage({
 
   const k = kpi ?? { registrations: 0, expected: 0, holders_in: 0, companions_in: 0, groups_in: 0 };
   const entered = k.holders_in + k.companions_in;
-  const pct = k.expected ? Math.round((entered / k.expected) * 100) : 0;
+  // Solo asistencia: no hay confirmación previa, se compara contra la base cargada
+  const attendance = event.access_mode === "ASISTENCIA";
+  const expectedHolders = attendance ? Math.max(invitees?.holders ?? 0, k.registrations) : k.registrations;
+  const expectedGuests = attendance ? Math.max(invitees?.guests ?? 0, k.expected - k.registrations) : k.expected - k.registrations;
+  const expectedPeople = expectedHolders + expectedGuests;
+  const pct = expectedPeople ? Math.round((entered / expectedPeople) * 100) : 0;
   const peak = hours.reduce<{ hour: number; persons: number } | null>((m, h) => (!m || h.persons > m.persons ? h : m), null);
   const maxHour = peak?.persons ?? 0;
   const hourRange = hours.length ? range(hours[0].hour, hours[hours.length - 1].hour) : [];
@@ -117,21 +132,16 @@ export default async function DashboardPage({
 
   return (
     <div style={brandStyle(event)} className="space-y-8">
-      <div>
-        <Link href={access === "manage" ? `/admin/eventos/${id}` : "/admin"} className="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-900">
-          <ArrowLeft className="size-4" /> {access === "manage" ? "Volver al evento" : "Mis eventos"}
-        </Link>
-        <div className="mt-3 flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <p className="text-sm text-slate-500">Dashboard</p>
-            <h1 className="text-2xl font-bold">{event.name}</h1>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <AutoRefresh />
-            <Link href={`/checkin/${id}`} className="btn-brand py-2"><ScanLine className="size-4" /> Acreditar</Link>
-          </div>
-        </div>
-      </div>
+      <BrandHero
+        back={{ href: access === "manage" ? `/admin/eventos/${id}` : "/admin", label: access === "manage" ? "Volver al evento" : "Mis eventos" }}
+        eyebrow="Dashboard en vivo"
+        title={event.name}
+        logoUrl={event.logo_url}
+        logoOnDark={Boolean(event.logo_analysis?.logoOnDark)}
+      >
+        <span className="rounded-xl bg-white text-slate-900 shadow-sm"><AutoRefresh /></span>
+        <Link href={`/checkin/${id}`} className={heroButtonPrimary}><ScanLine className="size-4" /> Acreditar</Link>
+      </BrandHero>
 
       <nav aria-label="Fecha" className="flex flex-wrap gap-2">
         <DateLink href={`?fecha=todas`} active={!fecha}>Todas las fechas</DateLink>
@@ -143,9 +153,9 @@ export default async function DashboardPage({
       </nav>
 
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Indicadores">
-        <Kpi icon={<DoorOpen />} label="Personas que ingresaron" value={entered} hint={`${pct}% de ${k.expected} esperadas`} strong />
-        <Kpi icon={<UserCheck />} label="Titulares que ingresaron" value={k.holders_in} hint={`de ${k.registrations} inscritos`} />
-        <Kpi icon={<UserPlus />} label="Acompañantes que ingresaron" value={k.companions_in} hint={`de ${k.expected - k.registrations} registrados`} />
+        <Kpi icon={<DoorOpen />} label="Personas que ingresaron" value={entered} hint={`${pct}% de ${expectedPeople} esperadas`} strong />
+        <Kpi icon={<UserCheck />} label="Titulares que ingresaron" value={k.holders_in} hint={attendance ? `de ${expectedHolders} en la base` : `de ${k.registrations} inscritos`} />
+        <Kpi icon={<UserPlus />} label="Acompañantes que ingresaron" value={k.companions_in} hint={attendance ? `de ${expectedGuests} en la base` : `de ${k.expected - k.registrations} registrados`} />
         <Kpi icon={<Users />} label="Base de invitados" value={invitees?.n ?? 0} hint={`${k.registrations} confirmaron${selected ? " esta fecha" : ""}`} />
       </section>
       <div className="h-2 overflow-hidden rounded-full bg-slate-100" aria-hidden>

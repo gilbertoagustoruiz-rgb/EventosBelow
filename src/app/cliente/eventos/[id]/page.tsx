@@ -1,3 +1,4 @@
+import { BRAND_GRADIENT } from "@/components/brand-hero";
 import Link from "next/link";
 import { ArrowLeft, CalendarDays, Clock, DoorOpen, Gauge, Hourglass, MapPin, Timer, UserPlus, Users } from "lucide-react";
 import { requireClientEvent } from "@/lib/auth";
@@ -143,7 +144,9 @@ export default async function ClientDashboard({
       ) : null}
 
       {/* Encabezado con la marca del evento */}
-      <section className="overflow-hidden rounded-2xl bg-brand text-brand-fg shadow-sm">
+      <section className="relative isolate overflow-hidden rounded-3xl text-white shadow-lg">
+        <div aria-hidden className="absolute inset-0 -z-10" style={{ background: BRAND_GRADIENT }} />
+        <div aria-hidden className="absolute inset-x-0 bottom-0 -z-10 h-1.5" style={{ background: "linear-gradient(90deg, var(--brand), var(--brand-2))" }} />
         <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:gap-5 sm:p-7">
           {event.logo_url && (
             <span className="self-start rounded-xl bg-white p-2.5 shadow-sm sm:self-auto">
