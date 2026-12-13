@@ -89,7 +89,9 @@ interface InviteeRow {
 
 async function findInvitee(eventId: string, code: string) {
   return queryOne<InviteeRow & { extra: Record<string, string> }>(
-    `select id, full_name, document_type, document_number, employee_code, company, email, phone, event_date_id, extra
+    `select id, full_name, document_type, document_number, employee_code, company, email, phone, event_date_id,
+            -- Invitados del titular que vienen en la base: se ofrecen como «Invitado N»
+            (extra || coalesce((select jsonb_object_agg('INVITADO ' || t.n, t.c ->> 'full_name') from jsonb_array_elements(companions) with ordinality as t(c, n)), '{}'::jsonb)) as extra
        from invitees
       where event_id = $1
         and (upper(document_number) = $2 or regexp_replace(upper(employee_code), '[[:space:].-]', '', 'g') = $2)
@@ -184,7 +186,9 @@ export async function confirmRegistration(slug: string, input: ConfirmationInput
   );
   if (!ctx) return { ok: false, code: "DATE_NOT_FOUND", message: DB_ERRORS.DATE_NOT_FOUND };
   const inv = await queryOne<InviteeRow & { extra: Record<string, string> }>(
-    `select id, full_name, document_type, document_number, employee_code, company, email, phone, event_date_id, extra
+    `select id, full_name, document_type, document_number, employee_code, company, email, phone, event_date_id,
+            -- Invitados del titular que vienen en la base: se ofrecen como «Invitado N»
+            (extra || coalesce((select jsonb_object_agg('INVITADO ' || t.n, t.c ->> 'full_name') from jsonb_array_elements(companions) with ordinality as t(c, n)), '{}'::jsonb)) as extra
        from invitees where id = $1 and event_id = $2`,
     [d.inviteeId, ctx.event_id],
   );
@@ -234,6 +238,8 @@ export async function confirmRegistration(slug: string, input: ConfirmationInput
       ],
     );
     token = row.out_token;
+    // Completa los datos de los invitados elegidos que vienen en la base (DNI, edad, sexo…)
+    await query("select attach_base_companions(id, false) from registrations where token = $1", [token]).catch(() => {});
   } catch (err) {
     const msg = pgMessage(err);
     const code = Object.keys(DB_ERRORS).find((k) => msg.includes(k)) ?? "UNKNOWN";

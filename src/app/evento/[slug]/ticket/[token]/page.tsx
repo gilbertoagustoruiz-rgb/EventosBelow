@@ -48,7 +48,7 @@ export default async function TicketPage({ params, searchParams }: Props) {
     extra: Record<string, string>;
   }>(
     `select r.token, r.status, r.full_name, r.email, r.document_type, r.document_number, r.company,
-            r.holder_checked_in_at, e.import_columns, coalesce(i.extra, '{}'::jsonb) as extra,
+            r.holder_checked_in_at, e.import_columns, coalesce((i.extra || coalesce((select jsonb_object_agg('INVITADO ' || t.n, t.c ->> 'full_name') from jsonb_array_elements(i.companions) with ordinality as t(c, n)), '{}'::jsonb)), '{}'::jsonb) as extra,
             coalesce((select json_agg(json_build_object('id', c.id, 'full_name', c.full_name, 'document_type', c.document_type, 'document_number', c.document_number, 'checked_in', c.checked_in_at is not null) order by c.position)
                         from companions c where c.registration_id = r.id), '[]') as companions,
             e.slug, e.name, e.venue, e.logo_url, e.logo_analysis, e.primary_color,

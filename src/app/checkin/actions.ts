@@ -24,6 +24,8 @@ export interface CheckinCompanion {
   checkedInAt: string | null;
   /** Documento en la lista negra: no puede ingresar */
   blocked?: boolean;
+  /** Datos del invitado que vienen en la base (sexo, edad…) */
+  extra?: Record<string, string>;
 }
 
 export interface CheckinPerson {
@@ -69,7 +71,8 @@ const SELECT = `
          coalesce((select json_agg(json_build_object(
                      'id', c.id, 'fullName', c.full_name, 'documentType', c.document_type,
                      'documentNumber', c.document_number, 'checkedInAt', c.checked_in_at,
-                     'blocked', c.document_number is not null and event_document_blocked(r.event_id, c.document_number)) order by c.position)
+                     'blocked', c.document_number is not null and event_document_blocked(r.event_id, c.document_number),
+                     'extra', c.extra) order by c.position)
                      from companions c where c.registration_id = r.id), '[]') as companions,
          -- Datos de la base elegidos para acreditación, en el orden configurado
          coalesce((select json_agg(json_build_object('label', invitee_field_label(f.h), 'value', invitee_field(i, f.h)) order by f.n)
@@ -245,15 +248,24 @@ async function findInvitee(eventId: string, code: string) {
     `select id from invitees
       where event_id = $1
         and (document_number = $2 or upper(employee_code) = upper($3)
-             or regexp_replace(upper(employee_code), '[[:space:].-]', '', 'g') = $2)
+             or regexp_replace(upper(employee_code), '[[:space:].-]', '', 'g') = $2
+             -- También por el DNI de uno de sus invitados de la base
+             or exists (select 1 from jsonb_array_elements(companions) c where c ->> 'document_number' = $2))
       limit 1`,
     [eventId, doc, code.trim()],
   );
   return inv?.id ?? null;
 }
 
-/** Inscripción vigente de un invitado de la base, si ya la tiene. */
-function registrationOfInvitee(eventId: string, inviteeId: string) {
+/** Inscripción vigente de un invitado de la base, si ya la tiene (con sus invitados de la base). */
+async function registrationOfInvitee(eventId: string, inviteeId: string) {
+  // Inscripciones anteriores a la carga de sus invitados: se completan
+  await query(
+    `select attach_base_companions(r.id) from registrations r join invitees i on i.id = r.invitee_id
+      where r.event_id = $1 and r.invitee_id = $2 and r.status <> 'CANCELADO'
+        and jsonb_array_length(i.companions) > (select count(*) from companions c where c.registration_id = r.id)`,
+    [eventId, inviteeId],
+  );
   return queryOne<Row>(
     `${SELECT} where r.event_id = $1 and r.invitee_id = $2 order by (r.status = 'CANCELADO'), r.created_at desc limit 1`,
     [eventId, inviteeId],
@@ -281,9 +293,10 @@ async function previewFromBase(eventId: string, eventDateId: string, inviteeId: 
     id: string; full_name: string; document_type: string; document_number: string; employee_code: string | null;
     email: string | null; company: string | null; job_title: string | null; event_date_id: string | null;
     details: { label: string; value: string }[]; event_day: string | null; full: boolean; no_raffle: boolean;
+    companions: { full_name: string; document_type: string | null; document_number: string | null; extra?: Record<string, string> }[];
   }>(
     `select i.id, i.full_name, i.document_type, i.document_number, i.employee_code, i.email, i.company, i.job_title, i.event_date_id, i.no_raffle,
-            ${DETAILS_OF_INVITEE} as details,
+            i.companions, ${DETAILS_OF_INVITEE} as details,
             (select event_day from event_dates where id = i.event_date_id) as event_day,
             (select registered_count >= capacity from event_dates where id = coalesce(i.event_date_id, $3)) as full
        from invitees i where i.id = $1 and i.event_id = $2`,
@@ -295,7 +308,13 @@ async function previewFromBase(eventId: string, eventDateId: string, inviteeId: 
     documentNumber: i.document_number.startsWith("SD-") ? "" : i.document_number,
     withoutDocument: i.document_number.startsWith("SD-"), noRaffle: i.no_raffle || i.document_number.startsWith("SD-L-"),
     employeeCode: i.employee_code, email: i.email, company: i.company, jobTitle: i.job_title,
-    holderCheckedInAt: null, companions: [], eventDateId: i.event_date_id ?? eventDateId,
+    // Invitados de la base (aún sin inscripción): se identifican por su posición hasta confirmar el ingreso
+    holderCheckedInAt: null,
+    companions: i.companions.map((c, n) => ({
+      id: `base-${n}`, fullName: c.full_name, documentType: c.document_type, documentNumber: c.document_number,
+      checkedInAt: null, extra: c.extra ?? {},
+    })),
+    eventDateId: i.event_date_id ?? eventDateId,
     status: "REGISTRADO", fromBase: true, details: i.details,
   };
   if (i.event_date_id && i.event_date_id !== eventDateId) return { state: "WRONG_DATE", person, registeredDay: i.event_day ?? undefined };
@@ -415,7 +434,8 @@ const checkInSchema = z.object({
   registrationId: z.string().uuid().optional(),
   inviteeId: z.string().uuid().optional(),
   holder: z.boolean(),
-  companionIds: z.array(z.string().uuid()).max(10).default([]),
+  // Ids de acompañantes, o «base-N» para los invitados de la base de quien se inscribe en este momento
+  companionIds: z.array(z.string().regex(/^([0-9a-f-]{36}|base-\d{1,2})$/i)).max(10).default([]),
   method: METHOD,
 });
 
@@ -424,7 +444,8 @@ const checkInSchema = z.object({
  * evita el doble ingreso aunque dos promotores lean el mismo QR y registra quién acreditó.
  */
 export async function performCheckIn(input: z.input<typeof checkInSchema>): Promise<LookupResult> {
-  const { eventId, eventDateId, inviteeId, holder, companionIds, method, key } = checkInSchema.parse(input);
+  const { eventId, eventDateId, inviteeId, holder, method, key } = checkInSchema.parse(input);
+  let { companionIds } = checkInSchema.parse(input);
   let { registrationId } = checkInSchema.parse(input);
   const access = await checkinAccess(eventId, key);
   if (!access) return { state: "NO_ACCESS", person: null };
@@ -436,8 +457,24 @@ export async function performCheckIn(input: z.input<typeof checkInSchema>): Prom
     if (enrolled === "DENIED") return deny(eventId, eventDateId, access.employeeId, method, null);
     if (!enrolled) return { state: "NOT_FOUND", person: null };
     registrationId = enrolled.id;
+    // Sus invitados de la base pasan a la inscripción; «base-N» se traduce al acompañante real
+    await query("select attach_base_companions($1)", [registrationId]);
+    if (companionIds.some((c) => c.startsWith("base-"))) {
+      const inv = await queryOne<{ companions: { full_name: string }[] }>("select companions from invitees where id = $1", [inviteeId]);
+      const real = await query<{ id: string; full_name: string }>(
+        "select id, full_name from companions where registration_id = $1 order by position",
+        [registrationId],
+      );
+      companionIds = companionIds.flatMap((c) => {
+        if (!c.startsWith("base-")) return [c];
+        const name = inv?.companions[Number(c.slice(5))]?.full_name?.trim().toLowerCase();
+        const match = real.find((x) => x.full_name.trim().toLowerCase() === name);
+        return match ? [match.id] : [];
+      });
+    }
   }
   if (!registrationId) return { state: "NOT_FOUND", person: null };
+  companionIds = companionIds.filter((c) => !c.startsWith("base-"));
 
   // El registro debe pertenecer al evento autorizado
   const owns = await queryOne("select 1 from registrations where id = $1 and event_id = $2", [registrationId, eventId]);

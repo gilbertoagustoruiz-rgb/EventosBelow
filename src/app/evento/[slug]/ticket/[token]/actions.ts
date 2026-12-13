@@ -61,7 +61,7 @@ export async function addCompanion(token: string, input: { fullName: string; doc
   try {
     const saved = await transaction(async (client) => {
       const { rows: [base] } = await client.query<{ import_columns: string[]; extra: Record<string, string> }>(
-        `select e.import_columns, coalesce(i.extra, '{}'::jsonb) as extra
+        `select e.import_columns, coalesce((i.extra || coalesce((select jsonb_object_agg('INVITADO ' || t.n, t.c ->> 'full_name') from jsonb_array_elements(i.companions) with ordinality as t(c, n)), '{}'::jsonb)), '{}'::jsonb) as extra
            from registrations r join events e on e.id = r.event_id
            left join invitees i on i.event_id = r.event_id
              and i.document_type = r.document_type and i.document_number = r.document_number

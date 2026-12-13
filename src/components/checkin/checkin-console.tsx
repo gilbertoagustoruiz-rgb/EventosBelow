@@ -482,7 +482,8 @@ function ResultPanel({
               detail={
                 c.blocked
                   ? `Acompañante ${i + 1} · INGRESO DENEGADO`
-                  : `Acompañante ${i + 1}${c.documentNumber ? ` · ${c.documentType ?? ""} ${c.documentNumber}` : " · Sin DNI registrado"}`
+                  : `Acompañante ${i + 1}${c.documentNumber ? ` · ${c.documentType ?? ""} ${c.documentNumber}` : " · Sin DNI registrado"}` +
+                    (c.extra && Object.keys(c.extra).length ? ` · ${companionFacts(c.extra)}` : "")
               }
               checkedAt={c.checkedInAt}
               timezone={timezone}
@@ -574,6 +575,19 @@ function ResultPanel({
       )}
     </section>
   );
+}
+
+/** Datos del invitado en una línea: «11 años · Talla 70 · Nac. 06/12/2015» */
+function companionFacts(extra: Record<string, string>) {
+  return Object.entries(extra)
+    .map(([k, v]) => {
+      if (/edad/i.test(k) && /^\d+$/.test(v)) return `${v} ${v === "1" ? "año" : "años"}`;
+      if (/nacimiento/i.test(k)) return `Nac. ${v}`;
+      if (/^(sexo|genero|género)$/i.test(k.trim())) return v;
+      const label = k.trim().toLowerCase();
+      return `${label.charAt(0).toUpperCase()}${label.slice(1)} ${v}`;
+    })
+    .join(" · ");
 }
 
 function PersonRow({

@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import ExcelJS from "exceljs";
 import { revalidatePath } from "next/cache";
 import { requireEvent } from "@/lib/auth";
-import { pgCode, pgMessage, query, transaction } from "@/lib/db";
+import { pgCode, pgMessage, query, queryOne, transaction } from "@/lib/db";
 import { identifyImportSheets } from "@/lib/import-sheets";
 import { parseImportConfirmation } from "@/lib/import-confirmation";
 import { DOCUMENT_TYPES, documentIssue } from "@/lib/validation";
@@ -34,6 +34,8 @@ type Row = {
   /** Personal de limpieza: ingresa pero no recibe ticket de sorteo */
   noRaffle?: boolean;
   companions: { full_name: string }[];
+  /** Invitados del titular según la base (una fila por invitado), con sus datos */
+  baseCompanions?: BaseCompanion[];
   /** Todas las columnas del Excel tal como venían ({ encabezado: valor }) */
   extra: Record<string, string>;
   /** Valores con los que se guarda al cargar la lista completa */
@@ -70,7 +72,7 @@ class ImportSheetError extends Error {
 
 const FIELD_LABELS: Record<string, string> = {
   name: "Nombre", lastName1: "Apellido paterno", lastName2: "Apellido materno", lastNames: "Apellidos", document: "Documento", documentType: "Tipo de documento", code: "Código",
-  email: "Correo", phone: "Celular", company: "Empresa", jobTitle: "Cargo", date: "Fecha de asistencia", companion1: "Invitado 1", companion2: "Invitado 2", confirmation: "Confirmación del titular", confirmation1: "Confirmación 1", confirmation2: "Confirmación 2",
+  email: "Correo", phone: "Celular", company: "Empresa", jobTitle: "Cargo", date: "Fecha de asistencia", companion1: "Invitado 1", companion2: "Invitado 2", companionName: "Invitado (uno por fila)", companionDocument: "DNI del invitado", confirmation: "Confirmación del titular", confirmation1: "Confirmación 1", confirmation2: "Confirmación 2",
 };
 
 const MAX_ROWS = 5000;
@@ -82,6 +84,17 @@ const PHONE = /^\+?[0-9\s().-]{6,25}$/;
 const aliases: Record<string, string[]> = {
   name: ["nombre", "nombres", "nombre completo", "nombre y apellido", "nombre y apellidos", "nombres y apellido", "nombres y apellidos", "apellidos y nombres", "asistente", "participante", "invitado", "full name", "name", "first name"],
   companion1: ["invitado 1", "acompañante 1"],
+  // Una fila por invitado (p. ej. cada hijo): el titular se repite y cada fila suma un acompañante
+  companionName: [
+    "invitados", "invitado", "nombre invitado", "nombres invitado", "nombre y apellido invitado", "nombres y apellidos invitado",
+    "apellidos y nombres invitado", "hijo", "hija", "hijos", "hijo a", "nombre hijo", "nombres hijo", "nombre y apellido hijo",
+    "nombres y apellidos hijo", "apellidos y nombres hijo", "beneficiario", "nombre beneficiario", "acompanante", "acompanantes",
+    "nombre acompanante", "familiar", "nombre familiar",
+  ],
+  companionDocument: [
+    "dni invitado", "documento invitado", "doc invitado", "dni hijo", "documento hijo", "dni hijo a", "dni beneficiario",
+    "documento beneficiario", "dni acompanante", "documento acompanante", "dni familiar", "documento familiar",
+  ],
   companion2: ["invitado 2", "acompañante 2"],
   confirmation: ["confirmacion", "confirmacion titular", "confirmacion del titular", "asistencia confirmada"],
   confirmation1: ["1", "confirmacion 1"],
@@ -169,6 +182,8 @@ const TYPE_ALIASES: Record<string, (typeof DOCUMENT_TYPES)[number]> = {
   PASAPORTE: "PASAPORTE", PAS: "PASAPORTE", PASS: "PASAPORTE", PASSPORT: "PASAPORTE", CEDULA: "CEDULA", CI: "CEDULA",
 };
 
+export type BaseCompanion = { full_name: string; document_type: string | null; document_number: string | null; extra: Record<string, string> };
+
 /** Qué hacer con cada hoja del Excel: lo decide el usuario en la vista previa. */
 export type SheetUse = "invitados" | "confirmados" | "lista_negra" | "omitir";
 export type SheetConfig = {
@@ -200,8 +215,20 @@ function sheetMapping(sheet: ExcelJS.Worksheet) {
   const headers = sheet.getRow(1).values as ExcelJS.CellValue[];
   const mapping: Record<string, number> = {};
   for (const [key, options] of Object.entries(canonicalAliases)) {
+    if (key === "companionName" || key === "companionDocument") continue;
     const ix = headers.findIndex((v, i) => i > 0 && options.has(canonical(cell(v))));
     if (ix > 0) mapping[key] = ix;
+  }
+  const taken = new Set(Object.values(mapping));
+  const free = (key: string) => headers.findIndex((v, i) => i > 0 && !taken.has(i) && canonicalAliases[key].has(canonical(cell(v))));
+  const companionName = free("companionName");
+  if (companionName > 0) {
+    mapping.companionName = companionName;
+    taken.add(companionName);
+    // Documento del invitado: columna propia o una segunda columna de documento (p. ej. otro «DNI»)
+    let companionDocument = free("companionDocument");
+    if (companionDocument < 1) companionDocument = free("document");
+    if (companionDocument > 0) mapping.companionDocument = companionDocument;
   }
   return { headers, mapping };
 }
@@ -322,6 +349,59 @@ async function parse(fd: FormData) {
       };
     }
 
+    // Una fila por invitado: las columnas que cambian entre filas del mismo titular son datos del invitado
+    const companionCols = new Set<number>();
+    if (mapping.companionName) {
+      companionCols.add(mapping.companionName);
+      if (mapping.companionDocument) companionCols.add(mapping.companionDocument);
+      const titularCols = new Set(Object.entries(mapping).filter(([k]) => k !== "companionName" && k !== "companionDocument").map(([, ix]) => ix));
+      const first = new Map<string, ExcelJS.Row>();
+      for (let line = 2; line <= sheet.rowCount; line++) {
+        const row = sheet.getRow(line);
+        const key = (mapping.document && cell(row.getCell(mapping.document).value)) || (mapping.code && cell(row.getCell(mapping.code).value)) ||
+          nameKey([mapping.name, mapping.lastNames, mapping.lastName1, mapping.lastName2].map((ix) => (ix ? cell(row.getCell(ix).value) : "")).join(" "));
+        if (!key) continue;
+        const prev = first.get(key);
+        if (!prev) { first.set(key, row); continue; }
+        for (const h of headerNames) {
+          if (titularCols.has(h.ix)) continue;
+          if (cell(prev.getCell(h.ix).value) !== cell(row.getCell(h.ix).value)) companionCols.add(h.ix);
+        }
+      }
+    }
+    // Las columnas del invitado no son datos del titular
+    for (const h of headerNames) {
+      if (!companionCols.has(h.ix)) continue;
+      const at = allHeaders.indexOf(h.name);
+      if (at >= 0) allHeaders.splice(at, 1);
+    }
+    const companionOf = (row: ExcelJS.Row): BaseCompanion | null => {
+      if (!mapping.companionName) return null;
+      const fullName = cell(row.getCell(mapping.companionName).value).replace(/\s+/g, " ").trim();
+      if (fullName.length < 2) return null;
+      const doc = mapping.companionDocument ? docKey(cell(row.getCell(mapping.companionDocument).value)) : "";
+      const extra: Record<string, string> = Object.create(null);
+      for (const h of headerNames) {
+        if (!companionCols.has(h.ix) || h.ix === mapping.companionName || h.ix === mapping.companionDocument) continue;
+        const v = row.getCell(h.ix).value;
+        const text = v instanceof Date ? v.toISOString().slice(0, 10).split("-").reverse().join("/") : cell(v);
+        if (text) extra[h.name] = text.slice(0, 200);
+      }
+      const validDoc = /^[A-Z0-9]{4,40}$/.test(doc);
+      return {
+        full_name: fullName.slice(0, 160),
+        document_type: validDoc ? (/^\d{8}$/.test(doc) ? "DNI" : "CE") : null,
+        document_number: validDoc ? doc : null,
+        extra: { ...extra },
+      };
+    };
+    const addCompanion = (r: Row, c: BaseCompanion | null) => {
+      if (!c) return;
+      const list = (r.baseCompanions ??= []);
+      const dup = list.some((x) => (c.document_number && x.document_number === c.document_number) || nameKey(x.full_name) === nameKey(c.full_name));
+      if (!dup && list.length < 10) list.push(c);
+    };
+
     const seenInSheet = new Map<Row, number>();
     for (let line = 2; line <= sheet.rowCount; line++) {
       const row = sheet.getRow(line);
@@ -358,9 +438,12 @@ async function parse(fd: FormData) {
         }
         const firstLine = seenInSheet.get(existing);
         if (firstLine) {
-          existing.errors.push(`Repetido en «${sheet.name}» (fila ${line}): se usa la fila ${firstLine}`);
+          // Titular repetido: si la hoja tiene una fila por invitado, se le suma el invitado de esta fila
+          if (mapping.companionName) addCompanion(existing, companionOf(row));
+          else existing.errors.push(`Repetido en «${sheet.name}» (fila ${line}): se usa la fila ${firstLine}`);
           continue;
         }
+        if (mapping.companionName) addCompanion(existing, companionOf(row));
         // Misma persona en otra hoja: se suman sus marcas
         seenInSheet.set(existing, line);
         merged++;
@@ -442,6 +525,7 @@ async function parse(fd: FormData) {
 
       const extra: Record<string, string> = Object.create(null);
       for (const h of headerNames) {
+        if (companionCols.has(h.ix)) continue; // datos del invitado, no del titular
         const v = row.getCell(h.ix).value;
         const text = v instanceof Date ? v.toISOString().slice(0, 10).split("-").reverse().join("/") : cell(v);
         if (text) extra[h.name] = text.slice(0, 500);
@@ -454,6 +538,7 @@ async function parse(fd: FormData) {
         line, sheetName: sheet.name, name, documentType, document, code, email, phone,
         company: get("company"), jobTitle: get("jobTitle"), dateText, dateId, errors, save, companions, confirm, noRaffle,
       };
+      addCompanion(r, companionOf(row));
       rows.push(r);
       seenInSheet.set(r, line);
       if (document) byDoc.set(document, r);
@@ -581,6 +666,7 @@ export async function commitImport(_: ImportResult, fd: FormData): Promise<Impor
     }));
 
     // Inserta o actualiza por documento; un código ya usado por otra persona se omite sin abortar la carga.
+    const eventRules = await queryOne<{ max_companions: number }>("select max_companions from events where id = $1", [eventId]);
     await transaction(async (client) => {
       await client.query("select id from events where id = $1 for no key update", [eventId]);
       if (blockedDocuments.size) {
@@ -596,9 +682,10 @@ export async function commitImport(_: ImportResult, fd: FormData): Promise<Impor
         await client.query("savepoint inv_row");
         try {
           const res = await client.query<{ id: string; inserted: boolean }>(
-            `insert into invitees (event_id, document_type, document_number, employee_code, full_name, email, phone, company, job_title, event_date_id, extra, no_raffle)
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+            `insert into invitees (event_id, document_type, document_number, employee_code, full_name, email, phone, company, job_title, event_date_id, extra, no_raffle, companions)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
              on conflict (event_id, document_type, document_number) do update set
+               companions    = case when jsonb_array_length(excluded.companions) > 0 then excluded.companions else invitees.companions end,
                no_raffle     = excluded.no_raffle,
                extra         = invitees.extra || excluded.extra,
                event_date_id = coalesce(excluded.event_date_id, invitees.event_date_id),
@@ -609,14 +696,26 @@ export async function commitImport(_: ImportResult, fd: FormData): Promise<Impor
                company       = coalesce(excluded.company, invitees.company),
                job_title     = coalesce(excluded.job_title, invitees.job_title)
              returning id, (xmax = 0) as inserted`,
-            [eventId, r.save.documentType, r.save.document, r.save.code, r.save.name, r.save.email, r.save.phone, r.company || null, r.jobTitle || null, r.save.dateId, JSON.stringify(r.extra), Boolean(r.noRaffle)],
+            [eventId, r.save.documentType, r.save.document, r.save.code, r.save.name, r.save.email, r.save.phone, r.company || null, r.jobTitle || null, r.save.dateId, JSON.stringify(r.extra), Boolean(r.noRaffle), JSON.stringify(r.baseCompanions ?? [])],
           );
           if (r.confirm) {
+            // Si la base trae los invitados del titular, se inscriben todos (hasta el máximo en la confirmación y el resto después)
+            const base = r.baseCompanions ?? [];
+            const initial = r.companions.length
+              ? r.companions
+              : base.slice(0, Math.max(0, eventRules?.max_companions ?? 0)).map(({ full_name, document_type, document_number }) =>
+                  document_number ? { full_name, document_type, document_number } : { full_name });
             const result = await client.query<{ created: boolean }>(
               "select import_attendee_confirmation($1, $2, $3, $4) as created where not event_document_blocked($1, $5)",
-              [eventId, res.rows[0].id, r.save.dateId, JSON.stringify(r.companions), r.save.document],
+              [eventId, res.rows[0].id, r.save.dateId, JSON.stringify(initial), r.save.document],
             );
             if (result.rows[0]?.created) confirmed++;
+            if (base.length) {
+              await client.query(
+                "select attach_base_companions(id) from registrations where invitee_id = $1 and status <> 'CANCELADO'",
+                [res.rows[0].id],
+              );
+            }
           }
           await client.query("release savepoint inv_row");
           if (res.rows[0].inserted) imported++;
