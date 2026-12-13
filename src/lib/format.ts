@@ -1,3 +1,4 @@
+import { brandVars, type BrandSource } from "./brand-style";
 const LOCALE = "es-PE";
 
 /** "2026-11-20" → "jueves, 20 de noviembre de 2026" (sin desfase de zona horaria) */
@@ -61,8 +62,9 @@ export function readableOn(hex: string) {
   return darkContrast >= whiteContrast ? "#0f172a" : "#ffffff";
 }
 
-export function brandStyle(hex: string) {
-  return { "--brand": hex, "--brand-fg": readableOn(hex) } as React.CSSProperties;
+/** Variables CSS de la marca: color principal y, si se pasa el evento, los colores de su logo. */
+export function brandStyle(input: string | BrandSource) {
+  return brandVars(input);
 }
 
 /** URL pública de la app (solo servidor). En DigitalOcean App Platform: APP_URL = ${APP_URL} */

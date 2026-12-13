@@ -129,7 +129,7 @@ export default async function EventAdminPage({ params, searchParams }: Props) {
   const exportQs = fecha ? `&fecha=${fecha}` : "";
 
   return (
-    <div style={brandStyle(event.primary_color)} className="space-y-8">
+    <div style={brandStyle(event)} className="space-y-8">
       <div>
         <Link href="/admin" className="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-900">
           <ArrowLeft className="size-4" /> Eventos

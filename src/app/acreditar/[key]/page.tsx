@@ -1,3 +1,4 @@
+import { brandStyle } from "@/lib/format";
 import type { Metadata, Viewport } from "next";
 import { notFound } from "next/navigation";
 import { eventByCheckinKey } from "@/lib/auth";
@@ -38,6 +39,7 @@ export default async function KeyCheckinPage({ params }: { params: Promise<{ key
         eventId={event.id}
         accessKey={event.checkin_key}
         eventName={event.name}
+        brand={{ style: brandStyle(event), logoUrl: event.logo_url, logoOnDark: Boolean(event.logo_analysis?.logoOnDark) }}
         timezone={event.timezone}
         dates={dates}
         initialDateId={initial.id}

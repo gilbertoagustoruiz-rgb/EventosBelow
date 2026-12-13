@@ -18,6 +18,7 @@ export interface TicketData {
   eventName: string;
   venue: string | null;
   logoUrl: string | null;
+  logoOnDark?: boolean;
   day: string;
   startsAt: string;
   endsAt: string;
@@ -43,18 +44,25 @@ export function TicketCard({ ticket }: { ticket: TicketData }) {
   return (
     <div className="mx-auto w-full max-w-md">
       <article className="overflow-hidden rounded-3xl bg-white shadow-xl ring-1 ring-slate-200">
-        <div className="bg-brand px-6 py-5 text-brand-fg">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-widest opacity-80">Ticket de acceso</p>
-              <h2 className="mt-1 text-xl font-bold leading-tight">{ticket.eventName}</h2>
+        <div
+          className="relative overflow-hidden px-6 pb-6 pt-5 text-white"
+          style={{
+            background:
+              "radial-gradient(80% 120% at 100% 0%, color-mix(in srgb, var(--brand-2) 65%, transparent) 0%, transparent 60%)," +
+              "linear-gradient(150deg, var(--brand-dark) 0%, color-mix(in srgb, var(--brand) 75%, var(--brand-dark)) 100%)",
+          }}
+        >
+          <div aria-hidden className="absolute -right-10 -top-12 size-40 rounded-full border-[18px] border-white/[0.07]" />
+          {ticket.logoUrl && (
+            <div className={ticket.logoOnDark ? "relative mb-4 inline-flex" : "relative mb-4 inline-flex rounded-xl bg-white px-3 py-2 shadow-md"}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={ticket.logoUrl} alt="" className="h-9 w-auto max-w-[160px] object-contain" />
             </div>
-            {ticket.logoUrl && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={ticket.logoUrl} alt="" className="h-10 w-auto max-w-[96px] rounded bg-white/95 object-contain p-1" />
-            )}
-          </div>
+          )}
+          <p className="relative text-xs font-semibold uppercase tracking-[0.2em] text-white/75">Ticket de acceso</p>
+          <h2 className="relative mt-1 text-balance text-xl font-extrabold leading-tight sm:text-2xl">{ticket.eventName}</h2>
         </div>
+        <div aria-hidden className="h-1" style={{ background: "linear-gradient(90deg, var(--brand), var(--brand-2))" }} />
 
         <div className="space-y-3 px-6 pt-5 text-sm">
           <Row icon={<CalendarDays />}>
@@ -69,13 +77,13 @@ export function TicketCard({ ticket }: { ticket: TicketData }) {
 
         {/* Perforación */}
         <div className="relative my-5 flex items-center" aria-hidden>
-          <span className="-ml-3 size-6 rounded-full bg-slate-100" />
+          <span className="-ml-3 size-6 rounded-full bg-brand-soft" />
           <span className="flex-1 border-t-2 border-dashed border-slate-200" />
-          <span className="-mr-3 size-6 rounded-full bg-slate-100" />
+          <span className="-mr-3 size-6 rounded-full bg-brand-soft" />
         </div>
 
         <div className="flex flex-col items-center px-6">
-          <div className={`relative rounded-2xl border border-slate-200 p-3 ${cancelled ? "opacity-20" : ""}`}>
+          <div className={`relative rounded-2xl border-2 border-brand-tint bg-white p-3 ${cancelled ? "opacity-20" : ""}`}>
             <QRCodeSVG value={ticket.token} size={220} level="M" marginSize={1} />
           </div>
           {cancelled && <p className="mt-3 font-semibold text-red-600">Registro cancelado</p>}
@@ -110,7 +118,7 @@ export function TicketCard({ ticket }: { ticket: TicketData }) {
           Este ticket fue cancelado. Contacta al organizador si necesitas ayuda.
         </p>
       ) : (
-        <div role="note" className="mt-5 flex items-center gap-3 rounded-2xl border-2 border-brand bg-brand/5 p-4 sm:p-5">
+        <div role="note" className="mt-5 flex items-center gap-3 rounded-2xl border-2 border-brand bg-white p-4 shadow-sm sm:p-5">
           <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-brand text-brand-fg">
             <IdCard className="size-6" />
           </span>
@@ -139,7 +147,7 @@ export function TicketCard({ ticket }: { ticket: TicketData }) {
 function Row({ icon, children }: { icon: React.ReactElement; children: React.ReactNode }) {
   return (
     <div className="flex gap-3">
-      <span className="mt-0.5 text-slate-400 [&>svg]:size-4">{icon}</span>
+      <span className="mt-0.5 text-brand-ink [&>svg]:size-4">{icon}</span>
       <div className="min-w-0 flex-1">{children}</div>
     </div>
   );

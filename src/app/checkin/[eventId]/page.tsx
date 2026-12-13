@@ -1,3 +1,4 @@
+import { brandStyle } from "@/lib/format";
 import type { Metadata, Viewport } from "next";
 import { requireEvent } from "@/lib/auth";
 import { query } from "@/lib/db";
@@ -35,6 +36,7 @@ export default async function CheckinPage({ params }: { params: Promise<{ eventI
       <CheckinConsole
         eventId={event.id}
         eventName={event.name}
+        brand={{ style: brandStyle(event), logoUrl: event.logo_url, logoOnDark: Boolean(event.logo_analysis?.logoOnDark) }}
         timezone={event.timezone}
         dates={dates}
         initialDateId={initial.id}

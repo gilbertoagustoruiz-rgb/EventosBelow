@@ -160,7 +160,7 @@ export function RegistrationForm({ slug, companionMode, maxCompanions, dates, ti
   if (!invitee) {
     return (
       <form onSubmit={onLookup} noValidate className="space-y-6" id="form-top">
-        <div className="rounded-2xl border border-slate-100 bg-slate-50 p-4 sm:p-5">
+        <div className="rounded-2xl border border-brand-tint bg-brand-soft p-4 sm:p-5">
           <h2 className="text-xl font-bold tracking-tight">Confirma tu asistencia</h2>
           <p className="mt-1 text-sm leading-relaxed text-slate-600">
             Ingresa tu número de documento (DNI) o tu código. Tus datos ya están registrados por el organizador.
@@ -193,8 +193,8 @@ export function RegistrationForm({ slug, companionMode, maxCompanions, dates, ti
   /* ---------------- Paso 2: día y acompañantes ---------------- */
   return (
     <form onSubmit={onConfirm} noValidate className="space-y-8" id="form-top">
-      <div className="flex items-start gap-3 rounded-2xl border border-emerald-100 bg-emerald-50/60 p-4 sm:p-5">
-        <BadgeCheck className="mt-0.5 size-6 shrink-0 text-emerald-600" />
+      <div className="flex items-start gap-3 rounded-2xl border border-brand-tint bg-brand-soft p-4 sm:p-5">
+        <BadgeCheck className="mt-0.5 size-6 shrink-0 text-brand-ink" />
         <div className="min-w-0 flex-1">
           <p className="text-lg font-bold leading-tight">Hola, {invitee.fullName}</p>
           <p className="mt-1 text-sm text-slate-600">

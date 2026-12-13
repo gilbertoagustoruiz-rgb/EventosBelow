@@ -1,5 +1,6 @@
 "use server";
 
+import { refreshLogoAnalysis } from "@/lib/brand";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
@@ -176,8 +177,10 @@ export async function saveEvent(_: FormState, fd: FormData): Promise<FormState> 
       return { fieldErrors: { logo: url.error } };
     }
     await query("update events set logo_url = $2 where id = $1", [id, url]);
+    await refreshLogoAnalysis(id);
   } else if (fd.get("removeLogo") === "on") {
     await query("update events set logo_url = null where id = $1", [id]);
+    await refreshLogoAnalysis(id);
   }
 
   revalidatePath("/admin");

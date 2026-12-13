@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { brandStyle } from "@/lib/format";
+import { brandStyle, formatDay, formatDayShort, formatTime } from "@/lib/format";
 import { getPublicDates, getPublicEvent } from "@/lib/public-events";
 import { EventHeader } from "@/components/registration/event-header";
 import { RegistrationForm } from "@/components/registration/registration-form";
@@ -24,12 +24,19 @@ export default async function PublicEventPage({ params }: Params) {
   if (!event) notFound();
 
   const dates = await getPublicDates(event);
+  const when =
+    dates.length === 1
+      ? `${formatDay(dates[0].event_day)} · ${formatTime(dates[0].starts_at)}`
+      : dates.length > 1
+        ? `${dates.length} fechas · desde el ${formatDayShort(dates[0].event_day)}`
+        : null;
 
   return (
-    <div style={brandStyle(event.primary_color)} className="min-h-dvh bg-[color-mix(in_srgb,var(--brand)_5%,white)]">
-      <EventHeader name={event.name} logoUrl={event.logo_url} venue={event.venue} />
-      <main className="mx-auto -mt-8 max-w-3xl px-4 pb-16 sm:px-8">
-        <div className="card p-5 sm:p-8">
+    <div style={brandStyle(event)} className="flex min-h-dvh flex-col bg-brand-soft">
+      <EventHeader name={event.name} logoUrl={event.logo_url} venue={event.venue} when={when} logoOnDark={Boolean(event.logo_analysis?.logoOnDark)} />
+      <main className="mx-auto -mt-10 w-full max-w-3xl flex-1 px-4 pb-12 sm:px-8">
+        <div className="relative overflow-hidden rounded-3xl bg-white p-5 shadow-xl shadow-[color-mix(in_srgb,var(--brand-dark)_12%,transparent)] ring-1 ring-black/5 sm:p-8">
+          <div aria-hidden className="absolute inset-x-0 top-0 h-1" style={{ background: "linear-gradient(90deg, var(--brand), var(--brand-2))" }} />
           {event.access_mode === "ASISTENCIA" ? (
             <div className="py-6 text-center">
               <p className="text-lg font-semibold text-slate-900">Este evento no requiere confirmación previa</p>
@@ -45,6 +52,13 @@ export default async function PublicEventPage({ params }: Params) {
           <p className="mt-6 whitespace-pre-line px-1 text-sm leading-relaxed text-slate-600">{event.description}</p>
         )}
       </main>
+      <footer className="pb-8 text-center text-xs text-slate-500">
+        {event.logo_url && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={event.logo_url} alt="" className="mx-auto mb-2 h-7 w-auto max-w-[120px] object-contain opacity-80 mix-blend-multiply" />
+        )}
+        {event.name}
+      </footer>
     </div>
   );
 }

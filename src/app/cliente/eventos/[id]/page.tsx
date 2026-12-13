@@ -134,7 +134,7 @@ export default async function ClientDashboard({
   const withDay = (iso: string | null) => (iso ? `${multiDay ? dayOf.format(new Date(iso)) + " · " : ""}${formatClock(iso, tz)}` : "—");
 
   return (
-    <div style={brandStyle(event.primary_color)} className="space-y-6">
+    <div style={brandStyle(event)} className="space-y-6">
       {viewer.profile !== "CLIENTE" || viewer.clientTenants.length > 1 ? (
         <Link href="/cliente" className="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-900">
           <ArrowLeft className="size-4" /> Tus eventos

@@ -115,7 +115,7 @@ export default async function DashboardPage({
   const selected = dates.find((d) => d.id === fecha);
 
   return (
-    <div style={brandStyle(event.primary_color)} className="space-y-8">
+    <div style={brandStyle(event)} className="space-y-8">
       <div>
         <Link href={access === "manage" ? `/admin/eventos/${id}` : "/admin"} className="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-900">
           <ArrowLeft className="size-4" /> {access === "manage" ? "Volver al evento" : "Mis eventos"}

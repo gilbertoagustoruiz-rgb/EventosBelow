@@ -35,6 +35,7 @@ export default async function TicketPage({ params, searchParams }: Props) {
     name: string;
     venue: string | null;
     logo_url: string | null;
+    logo_analysis: import("@/lib/palette-core.mjs").LogoAnalysis | null;
     primary_color: string;
     event_day: string;
     starts_at: string;
@@ -50,7 +51,7 @@ export default async function TicketPage({ params, searchParams }: Props) {
             r.holder_checked_in_at, e.import_columns, coalesce(i.extra, '{}'::jsonb) as extra,
             coalesce((select json_agg(json_build_object('id', c.id, 'full_name', c.full_name, 'document_type', c.document_type, 'document_number', c.document_number, 'checked_in', c.checked_in_at is not null) order by c.position)
                         from companions c where c.registration_id = r.id), '[]') as companions,
-            e.slug, e.name, e.venue, e.logo_url, e.primary_color,
+            e.slug, e.name, e.venue, e.logo_url, e.logo_analysis, e.primary_color,
             d.event_day, d.starts_at::text, d.ends_at::text, d.label, e.companion_mode, e.max_companions,
             (e.is_published and e.registration_open and r.status <> 'CANCELADO'
              and d.event_day >= (now() at time zone e.timezone)::date
@@ -65,7 +66,7 @@ export default async function TicketPage({ params, searchParams }: Props) {
   );
   if (!r) notFound();
 
-  const event = { slug: r.slug, name: r.name, venue: r.venue, logo_url: r.logo_url, primary_color: r.primary_color };
+  const event = { slug: r.slug, name: r.name, venue: r.venue, logo_url: r.logo_url, primary_color: r.primary_color, logo_analysis: r.logo_analysis };
   const date = { event_day: r.event_day, starts_at: r.starts_at, ends_at: r.ends_at, label: r.label };
 
   const ticket: TicketData = {
@@ -79,6 +80,7 @@ export default async function TicketPage({ params, searchParams }: Props) {
     eventName: event.name,
     venue: event.venue,
     logoUrl: event.logo_url,
+    logoOnDark: Boolean(event.logo_analysis?.logoOnDark),
     day: date.event_day,
     startsAt: date.starts_at,
     endsAt: date.ends_at,
@@ -90,10 +92,10 @@ export default async function TicketPage({ params, searchParams }: Props) {
   const maskedEmail = r.email?.replace(/^(.)[^@]*/, "$1***") ?? null;
 
   return (
-    <div style={brandStyle(event.primary_color)} className="min-h-dvh bg-slate-100 px-4 py-10">
+    <div style={brandStyle(event)} className="min-h-dvh bg-brand-soft px-4 py-10">
       {(nuevo || ya) && (
         <div className="no-print mx-auto mb-8 max-w-md text-center">
-          <CheckCircle2 className="mx-auto size-14 text-emerald-600" />
+          <CheckCircle2 className="mx-auto size-14 text-brand-ink" />
           <h1 className="mt-3 text-2xl font-bold">{ya ? "Ya confirmaste tu asistencia" : "¡Asistencia confirmada!"}</h1>
           {nuevo && maskedEmail && (
             <p className="mt-2 flex items-center justify-center gap-1.5 text-slate-600">

@@ -53,11 +53,13 @@ interface Props {
   operator?: string | null;
   /** Evento «solo asistencia»: no hay QR de entrada, se empieza por DNI o código */
   attendanceOnly?: boolean;
+  /** Marca del evento: variables CSS y logo */
+  brand?: { style: React.CSSProperties; logoUrl: string | null; logoOnDark: boolean };
   /** Plano de asientos del evento (opcional) */
   seatingMap?: { imageUrl: string; pdfUrl: string | null; name: string | null } | null;
 }
 
-export function CheckinConsole({ eventId, accessKey, eventName, timezone, dates, initialDateId, operator, attendanceOnly, seatingMap }: Props) {
+export function CheckinConsole({ eventId, accessKey, eventName, timezone, dates, initialDateId, operator, attendanceOnly, seatingMap, brand }: Props) {
   const key = accessKey;
   const [dateId, setDateId] = useState(initialDateId);
   const [mode, setMode] = useState<Mode>(attendanceOnly ? "document" : "scan"); // con confirmación, el escáner QR es la primera opción
@@ -179,11 +181,18 @@ export function CheckinConsole({ eventId, accessKey, eventName, timezone, dates,
   };
 
   return (
-    <div className="mx-auto flex min-h-dvh max-w-xl flex-col bg-slate-950 text-white">
+    <div style={brand?.style} className="on-dark mx-auto flex min-h-dvh max-w-xl flex-col bg-slate-950 text-white">
       {/* Encabezado ------------------------------------------------------------------ */}
       <header className="sticky top-0 z-10 space-y-3 border-b border-white/10 bg-slate-950/95 px-4 pb-3 pt-4 backdrop-blur">
+        <div aria-hidden className="absolute inset-x-0 top-0 h-1" style={{ background: "linear-gradient(90deg, var(--brand), var(--brand-2))" }} />
         <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
+          {brand?.logoUrl && (
+            <span className={`grid h-11 w-14 shrink-0 place-items-center overflow-hidden rounded-xl ${brand.logoOnDark ? "bg-white/5" : "bg-white"} p-1.5`}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={brand.logoUrl} alt="" className="max-h-full max-w-full object-contain" />
+            </span>
+          )}
+          <div className="min-w-0 flex-1">
             <p className="text-xs uppercase tracking-widest text-slate-400">
               Acreditación{operator ? ` · ${operator}` : ""}
             </p>
@@ -203,7 +212,7 @@ export function CheckinConsole({ eventId, accessKey, eventName, timezone, dates,
         {stats && stats.seatsTaken > 0 && (
           <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
             <div
-              className="h-full rounded-full bg-emerald-500 transition-all"
+              className="h-full rounded-full bg-brand-glow transition-all"
               style={{ width: `${Math.min(100, (stats.peopleCheckedIn / stats.seatsTaken) * 100)}%` }}
             />
           </div>

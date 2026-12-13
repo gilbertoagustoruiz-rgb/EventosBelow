@@ -4,11 +4,25 @@
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --color-brand: var(--brand);
   --color-brand-fg: var(--brand-fg);
+  --color-brand-2: var(--brand-2);
+  --color-brand-2-fg: var(--brand-2-fg);
+  --color-brand-ink: var(--brand-ink);
+  --color-brand-dark: var(--brand-dark);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-tint: var(--brand-tint);
+  --color-brand-glow: var(--brand-glow);
 }
 
 :root {
   --brand: #4f46e5;
   --brand-fg: #ffffff;
+  --brand-2: #312e81;
+  --brand-2-fg: #ffffff;
+  --brand-ink: #4338ca;
+  --brand-dark: #1e1b4b;
+  --brand-soft: #f3f3fe;
+  --brand-tint: #d9d8fa;
+  --brand-glow: #8b8cf6;
 }
 
 body {
@@ -19,7 +33,9 @@ body {
 html { scroll-behavior: smooth; scroll-padding-top: 8rem; }
 button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
 button:not(:disabled), summary { cursor: pointer; }
-:where(a, button, summary, input, select, textarea):focus-visible { outline: 3px solid #6366f1; outline-offset: 3px; }
+:where(a, button, summary, input, select, textarea):focus-visible { outline: 3px solid var(--brand-ink); outline-offset: 3px; }
+/* Pantallas oscuras (acreditación): el foco usa la versión clara de la marca */
+.on-dark :where(a, button, summary, input, select, textarea):focus-visible { outline-color: var(--brand-glow); }
 ::selection { background: #e0e7ff; color: #1e1b4b; }
 input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); }
 @media (prefers-reduced-motion: reduce) {
